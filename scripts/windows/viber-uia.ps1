@@ -379,8 +379,10 @@ function SameText([string]$a, [string]$b) { return ($a.Replace("`r`n", "`n").Rep
 
 # Діалоги Qt Quick Controls: заголовок і назви кнопок (це службовий текст застосунку, не чати).
 $popups = @()
+# Підказки-тости Viber (`ToastBubbleHighlights` — кнопка «Show highlight» над стрічкою, 2026-11-30) теж QQuickPopupItem, але нічого
+# не блокують і закрити їх Escape не можна: їх не рахуємо, інакше адаптер бачив «невідоме вікно» й стояв (партія 39/97 о 11:21).
 foreach ($n in $nodes) {
-    if ($n.Current.ClassName -eq 'QQuickPopupItem') {
+    if ($n.Current.ClassName -eq 'QQuickPopupItem' -and $n.Current.AutomationId -notlike '*ToastBubble*') {
         $buttons = @()
         $kid = $Walker.GetFirstChild($n)
         while ($kid -ne $null) { if ($kid.Current.ControlType.ProgrammaticName -eq 'ControlType.Button' -and $kid.Current.Name) { $buttons += $kid.Current.Name }; $kid = $Walker.GetNextSibling($kid) }
