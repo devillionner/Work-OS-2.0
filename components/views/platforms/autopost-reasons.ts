@@ -4,7 +4,7 @@ const REASONS: Record<string, string> = {
   viber_desktop_not_running: 'Viber Desktop не вдалось запустити: runner запускає його сам у фоні, але Viber.exe не знайдено чи він не стартував. Перевір, що Viber Desktop встановлено й ти в нього увійшов.',
   viber_desktop_dialog: 'У Viber Desktop відкрито діалог (наприклад, відновлення історії чи сповіщення): закрий його, тоді статус оновиться.',
   viber_desktop_pending: 'Автопост Viber на Windows вимкнений у налаштуваннях runner (WORK_OS_VIBER_DESKTOP=0). Telegram і WhatsApp працюють.',
-  viber_ocr_unavailable: 'Windows прибрав мову розпізнавання тексту ru-RU, без неї Viber Desktop не перевіряє назву чату й нічого не надсилає. У меню runner (значок біля годинника) натисни «Повернути розпізнавання тексту для Viber» і дозволь зміни у вікні Windows.',
+  viber_ocr_unavailable: 'Viber чекає на розпізнавання тексту з українською мовою: без нього він не може перевірити назву чату й нічого не надсилає. Telegram і WhatsApp працюють.',
   viber_desktop_focus_stolen: 'Дії у Viber Desktop забирали активне вікно й перемикали екран. Автопост Viber на паузі, щоб не заважати. Перенеси вікно Viber на робочий стіл, де ти працюєш, і натисни «Перевірити й продовжити».',
   viber_desktop_minimized: 'Вікно Viber Desktop згорнуте й не відновилось. Розгорни його й повтори.',
   viber_desktop_window_missing: 'Viber Desktop запущений, але його вікно не знайдено. Runner повертає вікно з трею сам; якщо це повторюється, перезапусти Viber.',

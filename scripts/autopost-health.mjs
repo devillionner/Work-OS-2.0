@@ -41,7 +41,7 @@ export const suspectKind = (platform, code) => (SUSPECT[platform]?.before.includ
 
 /** Людське пояснення збою пробної відправки: що зламалось і що робити (один рядок). */
 const HELP = {
-  viber_ocr_unavailable: 'Windows прибрав мову розпізнавання тексту ru-RU, без неї Viber Desktop не перевіряє назву чату й нічого не надсилає. У меню runner (значок біля годинника) натисни «Повернути розпізнавання тексту для Viber» і дозволь зміни у вікні Windows.',
+  viber_ocr_unavailable: 'Viber чекає на розпізнавання тексту з українською мовою: без нього він не може перевірити назву чату й нічого не надсилає. Telegram і WhatsApp працюють.',
   viber_desktop_focus_stolen: 'Дії у Viber Desktop забирали активне вікно й перемикали екран. Перенеси вікно Viber на робочий стіл, де ти працюєш',
   viber_desktop_not_running: 'Viber Desktop не запущений',
   viber_desktop_dialog: 'У Viber Desktop відкрито діалог: закрий його',

@@ -7,7 +7,7 @@
 #   -NoStart          не запускати трей після встановлення
 #   -Yes              на всі питання відповідати «так» (Node, Viber Desktop, розпізнавання тексту, сон від мережі)
 # Чого бракує, ставить сам: Node (портативний, з nodejs.org з перевіркою SHA-256, без прав адміністратора), Viber Desktop (winget),
-# розпізнавання тексту ru-RU для Viber (одне вікно UAC). Наприкінці — список того, що лишилось зробити людині (QR-входи).
+# мову розпізнавання тексту Windows не чіпає. Наприкінці — список того, що лишилось зробити людині (QR-входи).
 # Ідемпотентно: повторний запуск оновлює файли й налаштування, токен із runner.env лишається, поки не дано новий код.
 param(
     [string]$Site = '',
@@ -278,7 +278,6 @@ if ($Check) {
     if (-not $viber) { Warn 'Viber Desktop не встановлено (потрібен для автопосту Viber)'; $problems++ }
     elseif (Test-ViberActivated) { Good 'Viber Desktop встановлено й увійдено' }
     else { Warn 'Viber Desktop встановлено, але не увійдено: відкрий його й увійди QR-кодом з телефону'; $problems++ }
-    if ((Test-OcrRussian)) { Good 'розпізнавання тексту ru-RU є' } else { Warn 'немає розпізнавання тексту ru-RU (без нього Viber не перевіряє назви чатів): меню runner → «Повернути розпізнавання тексту для Viber» або повтори встановлення'; $problems++ }
     $sleep = Get-AcSleepMinutes
     if ($sleep -eq 0) { Good 'від мережі ноутбук не засинає' } elseif ($sleep -gt 0) { Warn "від мережі ноутбук засинає через $sleep хв: поки спить, runner не працює й з телефону не запуститься" }
     try {
@@ -383,27 +382,7 @@ if (-not $viber) {
     }
     if ($viber) { Good "Viber Desktop: $viber" } else { Warn 'Viber Desktop не встановлено: постав його з viber.com/download і повтори встановлення (або працюй без Viber)' }
 } else { Good "Viber Desktop: $viber" }
-$fixOcr = Join-Path $source 'scripts\windows\fix-ocr.ps1'
-$hasRu = [bool](Get-WinUserLanguageList | Where-Object { $_.LanguageTag -like 'ru*' })
-if ((Test-OcrRussian) -and $hasRu) {
-    Good 'розпізнавання тексту ru-RU є'
-} elseif ((Test-OcrRussian) -and (Test-Path -LiteralPath $fixOcr)) {
-    # OCR є, але російської немає у списку мов: Windows прибере його сама (задача ReconcileLanguageResources, 2026-11-28).
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $fixOcr -Quiet | Out-Null
-    Good 'розпізнавання тексту ru-RU є; російську додано в список мов (з українською розкладкою), щоб Windows його не прибрала'
-} else {
-    Say '  Немає розпізнавання тексту ru-RU: ним Viber Desktop читає назви чатів (українського пакета у Windows немає).'
-    if (Ask 'Поставити його зараз? Windows спитає дозвіл адміністратора (одне вікно).') {
-        if (Test-Path -LiteralPath $fixOcr) {
-            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $fixOcr -Quiet | Out-Null
-        } else {
-            try {
-                Start-Process -FilePath powershell.exe -Verb RunAs -Wait -ArgumentList @('-NoProfile', '-Command', "Add-WindowsCapability -Online -Name '$OcrCapability' | Out-Null")
-            } catch { Warn 'дозвіл не дали: розпізнавання тексту не поставлено' }
-        }
-    }
-    if ((Test-OcrRussian)) { Good 'розпізнавання тексту ru-RU поставлено' } else { Warn 'розпізнавання тексту ru-RU немає: Viber не працюватиме, поки його не поставлено (повтори встановлення)' }
-}
+# Російську мову розпізнавання тексту в Windows не ставимо (рішення власника 2026-11-30): Viber читатиме назви чатів іншим способом.
 
 Step 'Сон ноутбука'
 $sleep = Get-AcSleepMinutes

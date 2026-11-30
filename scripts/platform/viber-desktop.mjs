@@ -175,7 +175,7 @@ async function prepare(onStep) {
   if (Date.now() - focusStolenAt < FOCUS_PAUSE_MS) {
     throw new DesktopStop('viber_desktop_focus_stolen', 'env', 'дії у Viber забирали активне вікно; пауза, щоб не заважати. Перенеси вікно Viber на робочий стіл, де ти працюєш, чи поверни автопост кнопкою');
   }
-  if (!(await ocrAvailable())) throw new DesktopStop('viber_ocr_unavailable', 'env', 'немає мови розпізнавання тексту ru-RU: меню runner → «Повернути розпізнавання тексту для Viber»');
+  if (!(await ocrAvailable())) throw new DesktopStop('viber_ocr_unavailable', 'env', 'немає розпізнавання тексту з кирилицею');
   let status = await uia('status');
   if (status.reason === 'viber_desktop_not_running') {
     onStep?.('env', 'запускаю Viber Desktop у фоні');

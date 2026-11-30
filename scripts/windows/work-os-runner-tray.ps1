@@ -310,14 +310,6 @@ $failuresItem = Add-Item 'Нові збої' {
     Start-Process explorer.exe $FailuresDir
 }
 $failuresItem.Visible = $false
-# Windows сама прибирає мову OCR ru-RU, коли російської немає у списку мов (2026-11-28), і Viber Desktop стає на паузу.
-# Пункт видно лише тоді: один клік додає російську в список мов і ставить OCR (одне вікно дозволу Windows).
-$ocrItem = Add-Item 'Повернути розпізнавання тексту для Viber' {
-    Write-TrayLog 'Повернути розпізнавання тексту для Viber: запуск fix-ocr.ps1'
-    $script:OcrCheckedAt = [DateTime]::MinValue
-    try { Start-Process -FilePath powershell.exe -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-STA', '-File', ('"' + (Join-Path $Root 'scripts\windows\fix-ocr.ps1') + '"')) } catch { }
-}
-$ocrItem.Visible = $false
 [void]$menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
 $stateItem = Add-Item 'Work OS runner' $null $false
 $detailItem = Add-Item '' $null $false
@@ -406,22 +398,6 @@ function Update-Failures {
     if ($count -gt 0) { $failuresItem.Text = "Нові збої: $count"; $failuresItem.Visible = $true } else { $failuresItem.Visible = $false }
 }
 
-$script:OcrCheckedAt = [DateTime]::MinValue
-function Update-OcrItem {
-    $now = Get-Date
-    if (($now - $script:OcrCheckedAt).TotalSeconds -lt 60) { return }
-    $script:OcrCheckedAt = $now
-    $viber = (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'Viber\Viber.exe')) -or (Test-Path -LiteralPath (Join-Path $env:ProgramFiles 'Viber\Viber.exe'))
-    $missing = $viber -and -not (Test-Path -LiteralPath (Join-Path $env:windir 'OCR\ru-ru'))
-    $ocrItem.Visible = $missing
-    # Сам, без вікна адміністратора: російська в список мов + доставка компонентів Windows (не частіше за раз на годину).
-    if ($missing -and (($now - $script:OcrAutoAt).TotalMinutes -ge 60)) {
-        $script:OcrAutoAt = $now
-        Write-TrayLog 'OCR ru-RU немає: запускаю відновлення без прав адміністратора'
-        try { Start-Process -FilePath powershell.exe -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + (Join-Path $Root 'scripts\windows\fix-ocr.ps1') + '"'), '-Quiet', '-NoElevate', '-WaitSeconds', '600') } catch { }
-    }
-}
-$script:OcrAutoAt = [DateTime]::MinValue
 
 # ── оновлення ──────────────────────────────────────────────────────────────────────────────────────
 function Invoke-MaybeUpdate([string]$state) {
@@ -540,7 +516,6 @@ function Update-Tray {
         Update-Health
         Update-BrowserItem $state
         Update-Failures
-        Update-OcrItem
         Start-Standby
         Invoke-SelfReplace $state
     } catch {
