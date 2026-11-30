@@ -279,12 +279,11 @@ async function prepare(onStep) {
     status = await launchInBackground();
   }
   if (!status.ok) throw new DesktopStop(status.reason === 'viber_desktop_window_missing' ? 'viber_desktop_window_missing' : 'viber_desktop_helper_error', 'env', status.detail || '');
-  const state = await uia('window', ['-Button', 'state']);
-  // Згорнутий Viber (чи вже винесений нами минулого разу) працює за межами екрана: живе вікно, якого ніде не видно,
-  // ні поверх гри, ні під нею; після задачі повертається на своє місце згорнутим. Відкритий людиною Viber лишаємо як є.
+  // Viber на час партії завжди працює за межами екрана: живе вікно, якого ніде не видно, ні поверх гри, ні під нею; після партії
+  // повертається на своє місце згорнутим. Відкрите вікно теж ховаємо (рішення власника 2026-11-30: з клієнтами він переписується з телефону).
   if (backTimer) { clearTimeout(backTimer); backTimer = null; }
   let restored = false;
-  if (state.iconic || existsSync(OFFSCREEN_FILE())) {
+  {
     await uia('window', ['-Button', 'offscreen']);
     restored = true;
     await sleep(600);
