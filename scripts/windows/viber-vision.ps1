@@ -3,9 +3,10 @@
 #   ocr    -Rects "x,y,w,h;x,y,w,h"  (екранні фізичні координати з viber-uia.ps1 geometry)  -Langs "ru-RU,en-US"  [-Scale 3]
 #          для кожної смуги — розпізнаний текст усіма мовами й обома варіантами (як є й інвертований: темна тема дає світлий текст на темному)
 #   shot   -Out файл.png  [-Rects одна смуга]   зберегти знімок вікна (чи смуги) у файл, напр. для теки збоїв
-# Українського пакета OCR у Windows немає: назви чатів читаються ru-RU (кирилиця) і en-US (латиниця), порівняння — нечітке (lib/ocr-name-match.mjs).
+#   crops  -Rects … -Out тека  [-Scale 3]   ті самі підготовлені смуги у файли PNG (r<N>-n.png, r<N>-i.png) для Tesseract (scripts/platform/tesseract-ocr.mjs).
+# Українського OCR у Windows немає (а російську власник не ставить): основне розпізнавання — Tesseract ukr+eng, OCR Windows — запасне.
 param(
-    [Parameter(Mandatory = $true)][ValidateSet('ocr', 'shot', 'langs')][string]$Command,
+    [Parameter(Mandatory = $true)][ValidateSet('ocr', 'shot', 'langs', 'crops')][string]$Command,
     [string]$Rects = '',
     [string]$Langs = 'ru-RU,en-US',
     [int]$Scale = 3,
@@ -138,6 +139,29 @@ if ($Command -eq 'shot') {
     if (-not $bmp) { Reply @{ ok = $false; reason = 'rect_outside_window' } }
     $bmp.Save($Out, [System.Drawing.Imaging.ImageFormat]::Png)
     Reply @{ ok = $true; width = $bmp.Width; height = $bmp.Height }
+}
+
+# Підготовлені смуги для Tesseract (scripts/platform/tesseract-ocr.mjs): та сама підготовка, що й для OCR Windows, обидва варіанти у файли PNG.
+if ($Command -eq 'crops') {
+    if (-not $Out -or -not (Test-Path -LiteralPath $Out -PathType Container)) { Reply @{ ok = $false; reason = 'out_required' } }
+    $results = @()
+    $index = 0
+    foreach ($r in $rectList) {
+        $crop = Crop $r[0] $r[1] $r[2] $r[3]
+        $files = @()
+        if ($crop) {
+            foreach ($invert in @($false, $true)) {
+                $prepared = Prepare $crop $invert
+                $file = Join-Path $Out ("r{0}-{1}.png" -f $index, $(if ($invert) { 'i' } else { 'n' }))
+                $prepared.Save($file, [System.Drawing.Imaging.ImageFormat]::Png)
+                $prepared.Dispose()
+                $files += @{ inverted = $invert; file = $file }
+            }
+        }
+        $results += @{ rect = $r; files = $files }
+        $index++
+    }
+    Reply @{ ok = $true; scale = $Scale; results = $results }
 }
 
 if ($engines.Count -eq 0) { Reply @{ ok = $false; reason = 'viber_ocr_unavailable'; detail = 'немає жодної з мов OCR: ' + $Langs } }

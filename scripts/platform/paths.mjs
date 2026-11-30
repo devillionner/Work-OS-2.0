@@ -17,5 +17,8 @@ export const runnerDir = () => (IS_WINDOWS ? join(winRoot(), 'runner') : join(pr
 /** Профіль браузера runner (входи WhatsApp і Telegram). */
 export const browserProfileDir = () => (IS_WINDOWS ? join(winRoot(), 'browser') : join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'work-os-runner-browser'));
 
+/** Tesseract (розпізнавання тексту українською для Viber Desktop): ядро WebAssembly й мовні дані, runner качає їх сам. */
+export const ocrDir = () => (IS_WINDOWS ? join(winRoot(), 'ocr') : join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'work-os', 'ocr'));
+
 export const runnerEnvFile = () => join(configDir(), 'runner.env');
 export const statusFile = () => process.env.WORK_OS_RUNNER_STATUS_FILE || join(stateDir(), 'runner-status.json');

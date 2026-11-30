@@ -278,6 +278,7 @@ if ($Check) {
     if (-not $viber) { Warn 'Viber Desktop не встановлено (потрібен для автопосту Viber)'; $problems++ }
     elseif (Test-ViberActivated) { Good 'Viber Desktop встановлено й увійдено' }
     else { Warn 'Viber Desktop встановлено, але не увійдено: відкрий його й увійди QR-кодом з телефону'; $problems++ }
+    if (Test-Path -LiteralPath (Join-Path $Base 'ocr\ukr.traineddata.gz')) { Good 'розпізнавання тексту українською для Viber (Tesseract) є' } else { Warn 'Tesseract ще не завантажений: runner скачає його сам перед першою партією Viber' }
     $sleep = Get-AcSleepMinutes
     if ($sleep -eq 0) { Good 'від мережі ноутбук не засинає' } elseif ($sleep -gt 0) { Warn "від мережі ноутбук засинає через $sleep хв: поки спить, runner не працює й з телефону не запуститься" }
     try {
@@ -382,7 +383,13 @@ if (-not $viber) {
     }
     if ($viber) { Good "Viber Desktop: $viber" } else { Warn 'Viber Desktop не встановлено: постав його з viber.com/download і повтори встановлення (або працюй без Viber)' }
 } else { Good "Viber Desktop: $viber" }
-# Російську мову розпізнавання тексту в Windows не ставимо (рішення власника 2026-11-30): Viber читатиме назви чатів іншим способом.
+# Назви чатів Viber читає Tesseract з українською (≈ 8 МБ у %LOCALAPPDATA%\WorkOS\ocr, без прав адміністратора й без мов Windows).
+# Російську мову розпізнавання тексту в Windows не ставимо (рішення власника 2026-11-30). Runner докачає Tesseract і сам, якщо тут не вийшло.
+if ($node) {
+    $tessModule = 'file:///' + ((Join-Path $RunnerDir 'scripts\platform\tesseract-ocr.mjs') -replace '\\', '/')
+    & $node --input-type=module -e "const m = await import('$tessModule'); process.exit((await m.ensureTesseract()) ? 0 : 1);" 2>$null
+    if ($LASTEXITCODE -eq 0) { Good 'розпізнавання тексту українською для Viber (Tesseract) готове' } else { Warn 'Tesseract не завантажився (мережа?): runner докачає його сам перед першою партією Viber' }
+}
 
 Step 'Сон ноутбука'
 $sleep = Get-AcSleepMinutes

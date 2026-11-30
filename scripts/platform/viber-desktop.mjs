@@ -2,7 +2,7 @@
 // результатів, що в адаптера Android (`runViberAndroid`), тож runner, сервер і картки не змінюються.
 //
 // Принцип безпеки: UIA НЕ віддає назву відкритого чату, тому ПЕРЕД будь-яким введенням тексту чи вибором фото шапка розмови знімається (лише вікно
-// Viber), розпізнається OCR (ru-RU й en-US; української немає) і нечітко порівнюється з назвою цілі (`lib/ocr-name-match.mjs`, поріг ≥ 0.8). Не збіглось
+// Viber), розпізнається Tesseract ukr+eng (`tesseract-ocr.mjs`; запасний — OCR Windows) і нечітко порівнюється з назвою цілі (`lib/ocr-name-match.mjs`, поріг ≥ 0.8). Не збіглось
 // чи не прочиталось — `target_unconfirmed` без введення. Підтвердження відправки — власне повідомлення з початком підпису в стрічці (UIA віддає текст).
 //
 // Фокус: дії у вікні Viber не мають забирати активне вікно в людини (Viber може бути на іншому робочому столі, і Windows перемкне екран). Помічник
@@ -16,6 +16,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { bestOcrMatch, joinDialogMatch, nameSkeleton, observedFromOcr, ocrNameConflict, wordCoverMatch } from '../../lib/ocr-name-match.mjs';
 import { saveFailureSnapshot } from '../failure-snapshots.mjs';
+import { ensureTesseract, recognizeFile } from './tesseract-ocr.mjs';
 
 const SCRIPTS = join(dirname(fileURLToPath(import.meta.url)), '..', 'windows');
 const UIA = join(SCRIPTS, 'viber-uia.ps1');
@@ -93,11 +94,40 @@ function viberExe() {
   return '';
 }
 
-/** Чи є український чи російський OCR (кирилиця); без нього назви чатів не звіряються й нічого не надсилається. */
+/**
+ * Чи є розпізнавання кирилиці; без нього назви чатів не звіряються й нічого не надсилається.
+ * Основне — Tesseract з українською (runner качає сам, `tesseract-ocr.mjs`); запасне — мова OCR Windows з кирилицею, якщо вона є.
+ */
 async function ocrAvailable() {
+  if (await ensureTesseract({ log: (line) => console.log(line) })) return true;
   const langs = await vision('langs', [], 20_000);
   const available = Array.isArray(langs.available) ? langs.available : [];
   return available.some((tag) => /^ru/i.test(tag) || /^uk/i.test(tag));
+}
+
+/**
+ * OCR смуг вікна Viber у тому ж форматі, що й `viber-vision.ps1 ocr` (`results[].texts[]`): Tesseract ukr+eng, коли він готовий
+ * (смуги готує той самий помічник: знімок лише вікна Viber, збільшення, сірий і інвертований варіант), інакше OCR Windows.
+ */
+async function ocrRects(rects, scale, timeout = 60_000) {
+  if (!(await ensureTesseract())) return vision('ocr', ['-Rects', rects, '-Scale', String(scale)], timeout);
+  const dir = await mkdtemp(join(tmpdir(), 'workos-ocr-'));
+  try {
+    const out = await vision('crops', ['-Rects', rects, '-Scale', String(scale), '-Out', dir], timeout);
+    if (!out.ok) return out;
+    const results = [];
+    for (const item of out.results || []) {
+      const texts = [];
+      for (const entry of item.files || []) {
+        const read = await recognizeFile(entry.file);
+        texts.push({ lang: 'tesseract', inverted: Boolean(entry.inverted), text: read.text, lines: read.lines });
+      }
+      results.push({ rect: item.rect, texts });
+    }
+    return { ok: true, scale, results };
+  } catch (error) {
+    return { ok: false, reason: 'tesseract_failed', detail: error instanceof Error ? error.message : String(error) };
+  } finally { await rm(dir, { recursive: true, force: true }); }
 }
 
 /** Стан Viber Desktop без жодних змін у вікні (для картки й перевірки середовища). */
@@ -214,7 +244,7 @@ async function geometry({ needConversation = false, timeoutMs = 20_000, guard } 
 async function readHeader(expected, guard, timeoutMs = 20_000) {
   const g = await geometry({ needConversation: true, guard, timeoutMs });
   if (g.window?.iconic) throw new DesktopStop('viber_desktop_minimized', 'env', 'вікно Viber згорнуте');
-  const out = await vision('ocr', ['-Rects', rectArg(g.header), '-Scale', '3']);
+  const out = await ocrRects(rectArg(g.header), 3);
   if (!out.ok) {
     if (out.reason === 'viber_ocr_unavailable') throw new DesktopStop('viber_ocr_unavailable', 'env', out.detail || '');
     throw new DesktopStop('viber_desktop_helper_error', 'env', `OCR шапки: ${out.reason || out.detail || ''}`);
@@ -270,7 +300,7 @@ async function centerLines() {
   const w = g.window;
   if (!g.ok || !w) return [];
   const box = { x: w.clientX + Math.max(0, Math.floor(w.clientW / 2) - 320), y: w.clientY + Math.max(0, Math.floor(w.clientH / 2) - 220), w: Math.min(640, w.clientW), h: 440 };
-  const out = await vision('ocr', ['-Rects', rectArg(box), '-Scale', '2'], 40_000);
+  const out = await ocrRects(rectArg(box), 2);
   return (out.ok ? out.results?.[0]?.texts || [] : []).flatMap((t) => String(t?.text || '').split(/\r?\n/).filter(Boolean).map((line) => ({ ...t, text: line })));
 }
 const centerText = async () => (await centerLines()).map((t) => t.text).join(' ');
@@ -405,7 +435,7 @@ async function openChat(name, guard, onStep, url = '', { search = false } = {}) 
     }
     if (!found) { const g = await uia('geometry'); throw new DesktopStop('viber_not_joined', 'before', `чату «${name}» немає у списку Viber Desktop (пошук «${query}»; у полі «${g.searchValue ?? g.reason ?? '?'}», рядків ${g.rows?.length ?? 0})`); }
     const rects = found.rows.map((r) => `${r.x + 66},${r.y + 4},${Math.max(40, r.w - 66 - 62)},56`).join(';');
-    const ocr = await vision('ocr', ['-Rects', rects, '-Scale', '3']);
+    const ocr = await ocrRects(rects, 3);
     if (!ocr.ok) throw new DesktopStop('viber_desktop_helper_error', 'env', `OCR списку: ${ocr.reason || ocr.detail || ''}`);
     const scored = ocr.results.map((entry, index) => ({ index, y: found.rows[index].y, ...bestOcrMatch(name, entry.texts, { lines: 1 }) })).sort((a, b) => b.score - a.score);
     const best = scored[0];
@@ -468,7 +498,7 @@ async function verifyPreviewTarget(name) {
   const w = g.window;
   if (!g.ok || !w) return;
   const strip = { x: w.clientX, y: w.clientY, w: Math.min(900, w.clientW), h: 110 };
-  const out = await vision('ocr', ['-Rects', rectArg(strip), '-Scale', '3'], 40_000);
+  const out = await ocrRects(rectArg(strip), 3);
   const texts = out.ok ? out.results?.[0]?.texts || [] : [];
   const match = bestOcrMatch(name, texts, { lines: 1 });
   // Прочитано впевнено інше ім'я — це не наш чат: закриваємо перегляд без відправки. Нечитабельно — довіряємо шапці, перевіреній секунди тому.
