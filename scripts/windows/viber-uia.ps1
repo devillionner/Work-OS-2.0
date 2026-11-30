@@ -46,6 +46,10 @@ public class VU {
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
   [DllImport("user32.dll", EntryPoint = "PostMessageW")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
+  [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
+  [StructLayout(LayoutKind.Sequential)] public struct WINDOWPLACEMENT { public int length, flags, showCmd; public POINT ptMin, ptMax; public RECT rcNormal; }
+  [DllImport("user32.dll")] public static extern bool GetWindowPlacement(IntPtr h, ref WINDOWPLACEMENT p);
+  [DllImport("user32.dll")] public static extern bool SetWindowPlacement(IntPtr h, ref WINDOWPLACEMENT p);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
@@ -158,6 +162,44 @@ if ($Command -eq 'window') {
     # Під усі вікна (HWND_BOTTOM, без руху, розміру й активації): гра чи робоче вікно людини лишаються зверху, а знімок вікна й кліки PostMessage працюють і так.
     if ($Button -eq 'restore' -or $Button -eq 'bottom') { [void][VU]::SetWindowPos($hwnd, [IntPtr]1, 0, 0, 0, 0, 0x0013); Give-BackForeground $hwnd }
     if ($Button -eq 'minimize' -and -not $iconic) { [void][VU]::ShowWindow($hwnd, 7) }                            # SW_SHOWMINNOACTIVE
+    # За межі екрана на час задачі (3.24.12): вікно живе (знімок PrintWindow, UIA і кліки PostMessage працюють), але його ніде не видно —
+    # ні поверх гри, ні під нею, ні на робочому столі. Колишнє розташування (WINDOWPLACEMENT) лежить у state\viber-window.json і
+    # повертається командою `back` (згорнутим, без активації); якщо runner упав посеред задачі, наступна `back` поверне його з файла.
+    if ($Button -eq 'offscreen') {
+        $saved = Join-Path $env:LOCALAPPDATA 'WorkOS\state\viber-window.json'
+        $wp = New-Object VU+WINDOWPLACEMENT; $wp.length = [System.Runtime.InteropServices.Marshal]::SizeOf($wp)
+        [void][VU]::GetWindowPlacement($hwnd, [ref]$wp)
+        if (-not (Test-Path -LiteralPath $saved)) {
+            $record = @{ flags = $wp.flags; showCmd = $wp.showCmd; l = $wp.rcNormal.L; t = $wp.rcNormal.T; r = $wp.rcNormal.R; b = $wp.rcNormal.B; zoomed = [bool][VU]::IsZoomed($hwnd) }
+            try { New-Item -ItemType Directory -Force -Path (Split-Path -Parent $saved) | Out-Null; [IO.File]::WriteAllText($saved, ($record | ConvertTo-Json -Compress)) } catch { }
+        }
+        # Розмір як у звичайного (не розгорнутого) вікна, але не менший за 1100×700, щоб розмова й шапка вміщались.
+        $w = [Math]::Max(1100, $wp.rcNormal.R - $wp.rcNormal.L); $h = [Math]::Max(700, $wp.rcNormal.B - $wp.rcNormal.T)
+        $left = [VU]::GetSystemMetrics(76) - $w - 400                                         # SM_XVIRTUALSCREEN: лівий край усіх моніторів
+        $top = [VU]::GetSystemMetrics(77)                                                      # SM_YVIRTUALSCREEN
+        $wp.flags = 0; $wp.showCmd = 4                                                       # SW_SHOWNOACTIVATE
+        $wp.rcNormal.L = $left; $wp.rcNormal.T = $top; $wp.rcNormal.R = $left + $w; $wp.rcNormal.B = $top + $h
+        [void][VU]::SetWindowPlacement($hwnd, [ref]$wp)
+        [void][VU]::SetWindowPos($hwnd, [IntPtr]1, $left, $top, $w, $h, 0x0010)                # HWND_BOTTOM, SWP_NOACTIVATE
+        Start-Sleep -Milliseconds 700
+        Give-BackForeground $hwnd
+    }
+    if ($Button -eq 'back') {
+        $saved = Join-Path $env:LOCALAPPDATA 'WorkOS\state\viber-window.json'
+        if (Test-Path -LiteralPath $saved) {
+            try {
+                $record = Get-Content -LiteralPath $saved -Raw | ConvertFrom-Json
+                $wp = New-Object VU+WINDOWPLACEMENT; $wp.length = [System.Runtime.InteropServices.Marshal]::SizeOf($wp)
+                [void][VU]::GetWindowPlacement($hwnd, [ref]$wp)
+                $wp.rcNormal.L = [int]$record.l; $wp.rcNormal.T = [int]$record.t; $wp.rcNormal.R = [int]$record.r; $wp.rcNormal.B = [int]$record.b
+                # Згорнутим без активації; розгорнуте раніше вікно при відкритті людиною знову буде розгорнутим (WPF_RESTORETOMAXIMIZED).
+                $wp.showCmd = 7; $wp.flags = $(if ($record.zoomed) { 2 } else { 0 })
+                [void][VU]::SetWindowPlacement($hwnd, [ref]$wp)
+                Give-BackForeground $hwnd
+            } catch { }
+            Remove-Item -LiteralPath $saved -Force -ErrorAction SilentlyContinue
+        }
+    }
     Reply @{ ok = $true; iconic = [bool]$iconic; zoomed = [bool][VU]::IsZoomed($hwnd) }
 }
 

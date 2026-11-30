@@ -17,6 +17,14 @@ import { fileURLToPath } from 'node:url';
 import { bestOcrMatch, joinDialogMatch, nameSkeleton, observedFromOcr, ocrNameConflict, wordCoverMatch } from '../../lib/ocr-name-match.mjs';
 import { saveFailureSnapshot } from '../failure-snapshots.mjs';
 import { ensureTesseract, recognizeFile } from './tesseract-ocr.mjs';
+import { stateDir } from './paths.mjs';
+
+/** Колишнє розташування вікна Viber, поки воно за межами екрана (пише й прибирає viber-uia.ps1 window offscreen/back). */
+const OFFSCREEN_FILE = () => join(stateDir(), 'viber-window.json');
+// Вікно стоїть за екраном усю партію: повертається на місце, коли нових задач Viber немає вже BACK_AFTER_MS (між чатами партії
+// пауза темпу — до 12 хв при 5 на годину), а не після кожного чату.
+const BACK_AFTER_MS = 15 * 60_000;
+let backTimer = null;
 
 const SCRIPTS = join(dirname(fileURLToPath(import.meta.url)), '..', 'windows');
 const UIA = join(SCRIPTS, 'viber-uia.ps1');
@@ -213,11 +221,14 @@ async function prepare(onStep) {
   }
   if (!status.ok) throw new DesktopStop(status.reason === 'viber_desktop_window_missing' ? 'viber_desktop_window_missing' : 'viber_desktop_helper_error', 'env', status.detail || '');
   const state = await uia('window', ['-Button', 'state']);
+  // Згорнутий Viber (чи вже винесений нами минулого разу) працює за межами екрана: живе вікно, якого ніде не видно,
+  // ні поверх гри, ні під нею; після задачі повертається на своє місце згорнутим. Відкритий людиною Viber лишаємо як є.
+  if (backTimer) { clearTimeout(backTimer); backTimer = null; }
   let restored = false;
-  if (state.iconic) {
-    await uia('window', ['-Button', 'restore']);
+  if (state.iconic || existsSync(OFFSCREEN_FILE())) {
+    await uia('window', ['-Button', 'offscreen']);
     restored = true;
-    await sleep(900);
+    await sleep(600);
   }
   status = await clearDialogs(await uia('status'));
   // Viber лишився в режимі пошуку (поле у фокусі): розмови в дереві UIA немає, поки не вийти Escape.
@@ -226,7 +237,10 @@ async function prepare(onStep) {
 }
 
 async function finish(context) {
-  if (context?.restored) await uia('window', ['-Button', 'minimize']).catch(() => {});
+  if (!context?.restored && !existsSync(OFFSCREEN_FILE())) return;
+  if (backTimer) clearTimeout(backTimer);
+  backTimer = setTimeout(() => { backTimer = null; if (!busy) void uia('window', ['-Button', 'back']).catch(() => {}); }, BACK_AFTER_MS);
+  backTimer.unref?.();
 }
 
 // ── Геометрія, шапка, OCR ─────────────────────────────────────────────────────
@@ -607,6 +621,8 @@ export async function runViberDesktop(action, payload = {}, { shouldAbort = () =
   if (action === 'status') {
     if (busy) return { ok: true, status: 'busy', reason: null, severity: 'env', detail: `надсилаю в «${busy}»` };
     if (Date.now() - focusStolenAt < FOCUS_PAUSE_MS) return { ok: false, status: 'blocked', reason: 'viber_desktop_focus_stolen', severity: 'env', detail: 'дії у Viber забирали активне вікно у людини' };
+    // Вікно лишилось за межами екрана (runner упав посеред задачі): повертаємо його на місце, щоб людина бачила Viber, коли відкриє.
+    if (!backTimer && existsSync(OFFSCREEN_FILE())) await uia('window', ['-Button', 'back']).catch(() => {});
     let status = await uia('status');
     // Viber не запущено: запускаємо сам у фоні, людині нічого запускати не треба (status кличеться лише поки автопост активний чи відкрита картка).
     if (status.reason === 'viber_desktop_not_running') {
