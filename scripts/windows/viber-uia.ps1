@@ -32,7 +32,25 @@ param(
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-Add-Type @'
+# Нативні виклики Win32 збираються з C# один раз і лежать бібліотекою в state\native (кеш за SHA-256 коду): Add-Type з кодом
+# щоразу запускає компілятор (≈ 0,85 с), а помічник викликається десятки разів на один чат. Не вийшло зібрати в файл — як раніше, у пам'ять.
+function Import-Native([string]$Source, [string]$Tag) {
+    try {
+        $sha = [Security.Cryptography.SHA256]::Create()
+        $hash = ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Source))) -replace '-', '').Substring(0, 16)
+        $dir = Join-Path $env:LOCALAPPDATA 'WorkOS\state\native'
+        $dll = Join-Path $dir "$Tag-$hash.dll"
+        if (-not (Test-Path -LiteralPath $dll)) {
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+            $tmp = Join-Path $dir "$Tag-$hash.$PID.dll"
+            Add-Type -TypeDefinition $Source -OutputAssembly $tmp -OutputType Library
+            Move-Item -LiteralPath $tmp -Destination $dll -Force -ErrorAction SilentlyContinue
+            if (-not (Test-Path -LiteralPath $dll)) { $dll = $tmp }
+        }
+        Add-Type -Path $dll
+    } catch { Add-Type -TypeDefinition $Source }
+}
+Import-Native @'
 using System; using System.Runtime.InteropServices;
 public class VU {
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
@@ -85,7 +103,7 @@ public class VU {
   public struct RECT { public int L, T, R, B; }
   public struct POINT { public int X, Y; }
 }
-'@
+'@ 'viber-uia'
 [void][VU]::SetProcessDPIAware()
 # Контроль фокусу: команди, що щось змінюють у Viber, не мають забирати активне вікно в людини (Viber може бути на іншому робочому столі, і Windows
 # перемкне екран). Активне вікно до дії порівнюється з активним після неї; зміну віддаємо у відповіді (focusStolen), і адаптер зупиняється.

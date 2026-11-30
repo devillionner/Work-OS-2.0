@@ -12,7 +12,25 @@ param(
 
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-Add-Type @'
+# Нативні виклики Win32 збираються з C# один раз і лежать бібліотекою в state\native (кеш за SHA-256 коду): Add-Type з кодом
+# щоразу запускає компілятор (≈ 0,85 с), а помічник викликається десятки разів на один чат. Не вийшло зібрати в файл — як раніше, у пам'ять.
+function Import-Native([string]$Source, [string]$Tag) {
+    try {
+        $sha = [Security.Cryptography.SHA256]::Create()
+        $hash = ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Source))) -replace '-', '').Substring(0, 16)
+        $dir = Join-Path $env:LOCALAPPDATA 'WorkOS\state\native'
+        $dll = Join-Path $dir "$Tag-$hash.dll"
+        if (-not (Test-Path -LiteralPath $dll)) {
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+            $tmp = Join-Path $dir "$Tag-$hash.$PID.dll"
+            Add-Type -TypeDefinition $Source -OutputAssembly $tmp -OutputType Library
+            Move-Item -LiteralPath $tmp -Destination $dll -Force -ErrorAction SilentlyContinue
+            if (-not (Test-Path -LiteralPath $dll)) { $dll = $tmp }
+        }
+        Add-Type -Path $dll
+    } catch { Add-Type -TypeDefinition $Source }
+}
+Import-Native @'
 using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices;
 public class VD {
   public delegate bool P(IntPtr h, IntPtr l);
@@ -36,7 +54,7 @@ public class VD {
     return found;
   }
 }
-'@
+'@ 'viber-dialog'
 function Reply($value) { [Console]::Out.WriteLine(($value | ConvertTo-Json -Compress -Depth 4)); exit 0 }
 
 $pids = New-Object 'System.Collections.Generic.HashSet[uint32]'

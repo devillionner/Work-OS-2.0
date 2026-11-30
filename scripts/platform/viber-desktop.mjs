@@ -7,7 +7,7 @@
 //
 // Фокус: дії у вікні Viber не мають забирати активне вікно в людини (Viber може бути на іншому робочому столі, і Windows перемкне екран). Помічник
 // `viber-uia.ps1` повідомляє `focusStolen`; після першого такого випадку адаптер ставить Viber на довгу паузу (`viber_desktop_focus_stolen`), а не мучить людину.
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -55,8 +55,8 @@ class DesktopStop extends Error {
 let focusStolenAt = 0;
 let busy = null;
 
-/** Запуск PowerShell-помічника: один рядок JSON у відповідь, без вікон. */
-function ps(file, args, timeout = 40_000) {
+/** Запуск PowerShell-помічника окремим процесом (запасний шлях, коли постійний помічник не стартував): один рядок JSON у відповідь, без вікон. */
+function psSpawn(file, args, timeout) {
   return new Promise((resolve) => {
     execFile('powershell.exe', ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', file, ...args], { timeout, windowsHide: true, maxBuffer: 1 << 26 }, (error, stdout) => {
       const line = String(stdout || '').replace(/^﻿/, '').trim().split(/\r?\n/).filter(Boolean).pop() || '';
@@ -64,6 +64,65 @@ function ps(file, args, timeout = 40_000) {
     });
   });
 }
+// Постійний помічник (3.24.13, `viber-host.ps1`): один PowerShell на весь час роботи runner. Новий процес на кожен крок коштував ≈ 1 с,
+// а кроків на чат десятки (відправка ≈ 40 с); у постійному процесі крок ≈ 0,1 с. Виклики йдуть по одному (черга); вийшов час —
+// процес убивається й наступний виклик запускає новий. Не стартував чи впав, не відповівши, — цей виклик іде окремим процесом, як раніше.
+const HOST = join(SCRIPTS, 'viber-host.ps1');
+let hostProc = null;
+let hostBuffer = '';
+let hostWaiter = null;
+let hostSeq = 0;
+let hostChain = Promise.resolve();
+
+function startHost() {
+  const child = spawn('powershell.exe', ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', HOST], { windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', (chunk) => {
+    hostBuffer += chunk;
+    let index;
+    while ((index = hostBuffer.indexOf('\n')) >= 0) {
+      const line = hostBuffer.slice(0, index).replace(/\r$/, '').replace(/^﻿/, '');
+      hostBuffer = hostBuffer.slice(index + 1);
+      hostWaiter?.(line);
+    }
+  });
+  const gone = () => { if (hostProc === child) { hostProc = null; hostBuffer = ''; hostWaiter?.(null); } };
+  child.on('exit', gone);
+  child.on('error', gone);
+  child.stdin.on('error', () => {});
+  hostProc = child;
+  return child;
+}
+
+function hostCall(file, args, timeout) {
+  return new Promise((resolve, reject) => {
+    const child = hostProc || startHost();
+    const id = ++hostSeq;
+    const lines = [];
+    const params = {};
+    for (let i = 0; i + 1 < args.length; i += 2) params[String(args[i]).replace(/^-/, '')] = args[i + 1];
+    const done = (value) => { clearTimeout(timer); hostWaiter = null; resolve(value); };
+    const timer = setTimeout(() => { hostWaiter = null; try { child.kill(); } catch { /* уже немає */ } if (hostProc === child) hostProc = null; resolve({ ok: false, reason: 'viber_desktop_helper_error', detail: 'помічник не відповів вчасно' }); }, timeout);
+    hostWaiter = (line) => {
+      if (line === null) { clearTimeout(timer); hostWaiter = null; reject(new Error('host exited')); return; }
+      if (line === `\u0001END ${id}`) {
+        const last = lines.filter(Boolean).pop() || '';
+        try { done(JSON.parse(last)); } catch { done({ ok: false, reason: 'viber_desktop_helper_error', detail: last.slice(0, 160) }); }
+      } else lines.push(line);
+    };
+    try { child.stdin.write(`${JSON.stringify({ id, file, args: params })}\n`); }
+    catch (error) { clearTimeout(timer); hostWaiter = null; reject(error); }
+  });
+}
+
+/** Виклик помічника: по одному, через постійний процес; якщо він недоступний — окремим процесом. */
+function ps(file, args, timeout = 40_000) {
+  const run = () => hostCall(file, args, timeout).catch(() => psSpawn(file, args, timeout));
+  const result = hostChain.then(run, run);
+  hostChain = result.catch(() => {});
+  return result;
+}
+
 const uia = (command, extra = [], timeout) => ps(UIA, ['-Command', command, ...extra], timeout);
 const vision = (command, extra = [], timeout = 60_000) => ps(VISION, ['-Command', command, ...extra], timeout);
 const dialog = (command, extra = [], timeout = 30_000) => ps(DIALOG, ['-Command', command, ...extra], timeout);
