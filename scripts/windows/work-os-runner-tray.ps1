@@ -412,8 +412,16 @@ function Update-OcrItem {
     if (($now - $script:OcrCheckedAt).TotalSeconds -lt 60) { return }
     $script:OcrCheckedAt = $now
     $viber = (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'Viber\Viber.exe')) -or (Test-Path -LiteralPath (Join-Path $env:ProgramFiles 'Viber\Viber.exe'))
-    $ocrItem.Visible = $viber -and -not (Test-Path -LiteralPath (Join-Path $env:windir 'OCR\ru-ru'))
+    $missing = $viber -and -not (Test-Path -LiteralPath (Join-Path $env:windir 'OCR\ru-ru'))
+    $ocrItem.Visible = $missing
+    # Сам, без вікна адміністратора: російська в список мов + доставка компонентів Windows (не частіше за раз на годину).
+    if ($missing -and (($now - $script:OcrAutoAt).TotalMinutes -ge 60)) {
+        $script:OcrAutoAt = $now
+        Write-TrayLog 'OCR ru-RU немає: запускаю відновлення без прав адміністратора'
+        try { Start-Process -FilePath powershell.exe -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + (Join-Path $Root 'scripts\windows\fix-ocr.ps1') + '"'), '-Quiet', '-NoElevate', '-WaitSeconds', '600') } catch { }
+    }
 }
+$script:OcrAutoAt = [DateTime]::MinValue
 
 # ── оновлення ──────────────────────────────────────────────────────────────────────────────────────
 function Invoke-MaybeUpdate([string]$state) {

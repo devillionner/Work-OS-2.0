@@ -109,7 +109,10 @@ export function AutopostBatchPanel({ batch, running, platform, onStop, stopBusy 
   decisions?: number;
 }) {
   // Пробна відправка перед партією: runner шле крок «Перевіряю … перед партією», і «Зараз» показує його, а не «Чекаю наступну відправку».
-  const checking = useAutopostHealth(platform)?.status === 'checking';
+  const health = useAutopostHealth(platform);
+  const checking = health?.status === 'checking';
+  // Платформа на паузі (середовище не готове): runner нічого не бере, тож «Беру наступний чат» було б неправдою.
+  const paused = health?.status === 'paused';
   const now = useSecondClock(running || checking);
   const step = useAutopostStep(platform, running || checking, now);
   // Перевірка чату з «Потребують рішення» не належить партії, але крок її теж видно.
@@ -133,7 +136,8 @@ export function AutopostBatchPanel({ batch, running, platform, onStop, stopBusy 
   // Задачі в роботі немає: інтервал темпу ще не минув — «о 20:58», інакше (в т. ч. «Без пауз») runner одразу бере наступний чат.
   const paceNextAt = getLatestPace(platform)?.nextAt ?? 0;
   const idle = !liveStep && !claimed
-    ? (batch.queued > 0 && now > 0 && paceNextAt > now ? { title: 'Чекаю наступну відправку', detail: `за темпом, наступна о ${clock(Math.floor(paceNextAt / 1000))}` } : { title: 'Беру наступний чат', detail: '' })
+    ? (paused ? { title: 'Пауза', detail: health?.until ? `наступна перевірка о ${clock(Math.floor(health.until / 1000))} · причина нижче` : 'причина нижче' }
+      : batch.queued > 0 && now > 0 && paceNextAt > now ? { title: 'Чекаю наступну відправку', detail: `за темпом, наступна о ${clock(Math.floor(paceNextAt / 1000))}` } : { title: 'Беру наступний чат', detail: '' })
     : null;
 
   return (
