@@ -108,6 +108,10 @@ const health=createHealth();
 const jobInfo=new Map();
 const sleepInhibitor=createSleepInhibitor({log:(line)=>console.warn(line),onChange:()=>{lastStatusKey='';setStatus(lastStatus.state,lastStatus.detail);}});
 function syncSleepInhibit(){sleepInhibitor.sync(!runnerIdle());}
+/** Чи щось виконується саме зараз (задача, перенесення входів). Черга й «активність» партії сюди не входять. */
+function runnerBusyNow(){
+  return transferBusy||processingTask||processingViberTask||autopostActive.size>0||Boolean(viberActiveTask());
+}
 function runnerIdle(){
   return !serverActive&&!transferBusy&&!processingTask&&!processingViberTask&&incomingTaskQueue.length===0&&viberTaskQueue.length===0&&autopostActive.size===0&&!viberActiveTask();
 }
@@ -138,8 +142,11 @@ async function maybeSelfUpdate(){
   if(!siteVersion||selfUpdating||!readInstalledPackage(rootDir))return;
   const current=runnerVersion();
   if(!current||current===siteVersion)return;
-  if(!runnerIdle()){
-    if(!selfUpdateRetry)selfUpdateRetry=setTimeout(()=>{selfUpdateRetry=null;void maybeSelfUpdate();},5*60_000);
+  // Оновлюємо, щойно нічого не виконується саме зараз. Не чекаємо повного простою: партія, що стоїть на паузі (30.11: Viber без OCR,
+  // 97 задач у черзі), тримала «активність» годинами, і runner не оновлювався, хоча виправлення паузи вже було на сайті. Файли міняються
+  // атомарно, а трей перезапускає runner лише коли він не `working`; задачі черги DO поверне після перепідключення (`runner_state`).
+  if(runnerBusyNow()){
+    if(!selfUpdateRetry)selfUpdateRetry=setTimeout(()=>{selfUpdateRetry=null;void maybeSelfUpdate();},2*60_000);
     return;
   }
   selfUpdating=true;
