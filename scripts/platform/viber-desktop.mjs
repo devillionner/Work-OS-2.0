@@ -7,7 +7,7 @@
 //
 // Фокус: дії у вікні Viber не мають забирати активне вікно в людини (Viber може бути на іншому робочому столі, і Windows перемкне екран). Помічник
 // `viber-uia.ps1` повідомляє `focusStolen`; після першого такого випадку адаптер ставить Viber на довгу паузу (`viber_desktop_focus_stolen`), а не мучить людину.
-import { execFile, spawn } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -155,6 +155,21 @@ async function snapshot(code, detail) {
   } catch { /* діагностика не має ламати відповідь */ }
 }
 
+/**
+ * Запускає Viber Desktop сам, у фоні: згорнутим і без активації (`launch` у viber-uia.ps1), людині лишається її вікно (гра, браузер).
+ * Чекає, поки з'явиться головне вікно (до хвилини). Повертає свіжий `status` або кидає `viber_desktop_not_running`.
+ */
+async function launchInBackground() {
+  const exe = viberExe();
+  if (!exe) throw new DesktopStop('viber_desktop_not_running', 'env', 'Viber Desktop не встановлено (Viber.exe не знайдено)');
+  const out = await uia('launch', ['-TextBase64', b64(exe)], 90_000);
+  if (!out.ok) throw new DesktopStop('viber_desktop_not_running', 'env', out.detail || 'Viber Desktop не запустився');
+  const status = await waitFor(() => uia('status'), (value) => value.ok && value.running, 60_000, 2000);
+  if (!status) throw new DesktopStop('viber_desktop_not_running', 'env', 'Viber Desktop не запустився за хвилину');
+  await sleep(3000);
+  return uia('status');
+}
+
 /** Готує Viber до задачі: запущено, вікно не згорнуте (відновлюється без активації), без модальних діалогів, OCR є. Повертає те, що треба повернути в `finally`. */
 async function prepare(onStep) {
   if (Date.now() - focusStolenAt < FOCUS_PAUSE_MS) {
@@ -163,14 +178,8 @@ async function prepare(onStep) {
   if (!(await ocrAvailable())) throw new DesktopStop('viber_ocr_unavailable', 'env', 'немає мови розпізнавання тексту ru-RU: меню runner → «Повернути розпізнавання тексту для Viber»');
   let status = await uia('status');
   if (status.reason === 'viber_desktop_not_running') {
-    const exe = viberExe();
-    if (!exe) throw new DesktopStop('viber_desktop_not_running', 'env', 'Viber Desktop не запущено, і Viber.exe не знайдено');
-    onStep?.('env', 'запускаю Viber Desktop');
-    spawn(exe, [], { detached: true, stdio: 'ignore', windowsHide: false }).unref();
-    status = await waitFor(() => uia('status'), (value) => value.ok && value.running, 60_000, 2000);
-    if (!status) throw new DesktopStop('viber_desktop_not_running', 'env', 'Viber Desktop не запустився за хвилину');
-    await sleep(4000);
-    status = await uia('status');
+    onStep?.('env', 'запускаю Viber Desktop у фоні');
+    status = await launchInBackground();
   }
   if (!status.ok) throw new DesktopStop(status.reason === 'viber_desktop_window_missing' ? 'viber_desktop_window_missing' : 'viber_desktop_helper_error', 'env', status.detail || '');
   const state = await uia('window', ['-Button', 'state']);
@@ -568,8 +577,12 @@ export async function runViberDesktop(action, payload = {}, { shouldAbort = () =
   if (action === 'status') {
     if (busy) return { ok: true, status: 'busy', reason: null, severity: 'env', detail: `надсилаю в «${busy}»` };
     if (Date.now() - focusStolenAt < FOCUS_PAUSE_MS) return { ok: false, status: 'blocked', reason: 'viber_desktop_focus_stolen', severity: 'env', detail: 'дії у Viber забирали активне вікно у людини' };
-    const status = await uia('status');
-    if (status.reason === 'viber_desktop_not_running') return { ok: false, status: 'blocked', reason: 'viber_desktop_not_running', severity: 'env', detail: '' };
+    let status = await uia('status');
+    // Viber не запущено: запускаємо сам у фоні, людині нічого запускати не треба (status кличеться лише поки автопост активний чи відкрита картка).
+    if (status.reason === 'viber_desktop_not_running') {
+      try { status = await launchInBackground(); }
+      catch (error) { return { ok: false, status: 'blocked', reason: 'viber_desktop_not_running', severity: 'env', detail: error instanceof DesktopStop ? error.detail : '' }; }
+    }
     if (!status.ok) return { ok: false, status: 'blocked', reason: 'viber_desktop_window_missing', severity: 'env', detail: status.detail || status.reason || '' };
     if (!(await ocrAvailable())) return { ok: false, status: 'blocked', reason: 'viber_ocr_unavailable', severity: 'env', detail: 'немає мови OCR для кирилиці' };
     if (status.popups?.length) return { ok: false, status: 'blocked', reason: 'viber_desktop_dialog', severity: 'env', detail: `діалог: ${status.popups[0].title || ''}` };

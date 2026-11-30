@@ -15,10 +15,13 @@
 #   dismiss         натиснути кнопку діалогу чи рекламної панелі за назвою (-Button, за замовчуванням OK)
 #   close-popup     закрити діалог «×» без дії
 #   open-link       відкрити запрошення спільноти (-TextBase64: viber://community_invite?data=…), без активації вікна
+#   launch          запустити Viber Desktop у фоні (-TextBase64: шлях до Viber.exe): згорнутим і без активації, людині лишається її вікно
+# Вікно Viber, закрите в трей (процес є, вікна не видно), кожна команда сама повертає згорнутим без активації (UIA не бачить схованих вікон).
+# Відновлене для роботи вікно стоїть під усіма іншими (HWND_BOTTOM): гра чи інше вікно людини лишаються зверху.
 # Важливо: Viber НЕ віддає через UIA назву чату (ні в шапці, ні в списку, ні в перегляді фото): ця команда нічого не знає про те, який чат відкрито.
 # Тому вона не вирішує, КУДИ писати; запобіжник «це саме потрібний чат» (OCR шапки) мусить бути окремим і до `send`/`preview-send`.
 param(
-    [Parameter(Mandatory = $true)][ValidateSet('status', 'info', 'window', 'geometry', 'messages', 'set-text', 'clear', 'send', 'search', 'search-clear', 'open-row', 'attach', 'preview', 'preview-caption', 'preview-send', 'preview-close', 'scroll-bottom', 'wheel', 'dismiss', 'open-link', 'close-popup', 'leave-search', 'open-notes')][string]$Command,
+    [Parameter(Mandatory = $true)][ValidateSet('status', 'info', 'window', 'geometry', 'messages', 'set-text', 'clear', 'send', 'search', 'search-clear', 'open-row', 'attach', 'preview', 'preview-caption', 'preview-send', 'preview-close', 'scroll-bottom', 'wheel', 'dismiss', 'open-link', 'close-popup', 'leave-search', 'open-notes', 'launch')][string]$Command,
     [string]$TextBase64 = '',
     [string]$ExpectBase64 = '',
     [string]$Button = 'OK',
@@ -42,6 +45,39 @@ public class VU {
   [DllImport("user32.dll")] public static extern void SwitchToThisWindow(IntPtr h, bool altTab);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
   [DllImport("user32.dll", EntryPoint = "PostMessageW")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
+  public delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc f, IntPtr l);
+  /// Найбільше сховане вікно Qt процесу: головне вікно Viber, закрите в трей.
+  public static IntPtr HiddenQtWindow(uint pid) {
+    IntPtr best = IntPtr.Zero; long bestArea = 0;
+    EnumWindows((h, l) => {
+      uint p; GetWindowThreadProcessId(h, out p);
+      if (p != pid || IsWindowVisible(h)) return true;
+      var sb = new System.Text.StringBuilder(256); GetClassName(h, sb, 256);
+      if (!sb.ToString().StartsWith("Qt") || sb.ToString().IndexOf("QWindow", StringComparison.Ordinal) < 0) return true;
+      RECT r; GetWindowRect(h, out r); long area = (long)(r.R - r.L) * (r.B - r.T);
+      if (area > bestArea) { bestArea = area; best = h; }
+      return true;
+    }, IntPtr.Zero);
+    return bestArea >= 300 * 300 ? best : IntPtr.Zero;
+  }
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] public struct STARTUPINFO {
+    public int cb; public string lpReserved, lpDesktop, lpTitle; public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;
+    public short wShowWindow, cbReserved2; public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError; }
+  [StructLayout(LayoutKind.Sequential)] public struct PROCESS_INFORMATION { public IntPtr hProcess, hThread; public int dwProcessId, dwThreadId; }
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] public static extern bool CreateProcess(string app, string cmd, IntPtr pa, IntPtr ta, bool inherit, uint flags, IntPtr env, string dir, ref STARTUPINFO si, out PROCESS_INFORMATION pi);
+  [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);
+  /// Запуск із вікном «згорнуте, без активації» (STARTF_USESHOWWINDOW + SW_SHOWMINNOACTIVE): перший ShowWindow програми бере це значення.
+  public static int StartMinimized(string exe) {
+    var si = new STARTUPINFO(); si.cb = Marshal.SizeOf(si); si.dwFlags = 1; si.wShowWindow = 7;
+    PROCESS_INFORMATION pi;
+    if (!CreateProcess(exe, "\"" + exe + "\"", IntPtr.Zero, IntPtr.Zero, false, 0, IntPtr.Zero, System.IO.Path.GetDirectoryName(exe), ref si, out pi)) return 0;
+    CloseHandle(pi.hThread); CloseHandle(pi.hProcess); return pi.dwProcessId;
+  }
   public struct RECT { public int L, T, R, B; }
   public struct POINT { public int X, Y; }
 }
@@ -70,8 +106,41 @@ function Reply($value) {
 }
 function FromB64([string]$value) { if (-not $value) { return '' } return [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($value)) }
 
-$proc = Get-Process -Name Viber -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
-if (-not $proc) { Reply @{ ok = $false; reason = 'viber_desktop_not_running' } }
+# Повертає людині її вікно, якщо Viber вийшов наперед (запуск, повернення з трею).
+function Give-BackForeground([IntPtr]$own) {
+    for ($i = 0; $i -lt 5 -and $script:fgBefore -ne [IntPtr]::Zero -and [VU]::GetForegroundWindow() -ne $script:fgBefore -and ($own -eq [IntPtr]::Zero -or [VU]::GetForegroundWindow() -eq $own -or [VU]::GetForegroundWindow() -eq [IntPtr]::Zero); $i++) {
+        [VU]::SwitchToThisWindow($script:fgBefore, $true); Start-Sleep -Milliseconds 300
+    }
+}
+
+$all = @(Get-Process -Name Viber -ErrorAction SilentlyContinue)
+if ($Command -eq 'launch') {
+    if ($all.Count) { Reply @{ ok = $true; already = $true } }
+    $exe = FromB64 $TextBase64
+    if (-not $exe -or -not (Test-Path -LiteralPath $exe) -or [IO.Path]::GetFileName($exe) -ne 'Viber.exe') { Reply @{ ok = $false; reason = 'viber_desktop_not_running'; detail = 'Viber.exe не знайдено' } }
+    $launchedPid = [VU]::StartMinimized($exe)
+    if (-not $launchedPid) { Reply @{ ok = $false; reason = 'viber_desktop_not_running'; detail = 'Viber.exe не запустився' } }
+    # Поки Viber стартує, він може вийти наперед (заставка, вікно входу): до 40 с повертаємо людині її вікно.
+    $deadline = (Get-Date).AddSeconds(40)
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep -Milliseconds 500
+        $fg = [VU]::GetForegroundWindow(); $fgPid = [uint32]0; [void][VU]::GetWindowThreadProcessId($fg, [ref]$fgPid)
+        if ($fgPid -and (Get-Process -Id $fgPid -ErrorAction SilentlyContinue).ProcessName -eq 'Viber') {
+            [void][VU]::ShowWindow($fg, 7); Give-BackForeground $fg
+        }
+    }
+    Reply @{ ok = $true; pid = $launchedPid }
+}
+$proc = $all | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+if (-not $proc -and $all.Count) {
+    # Viber закрито в трей: процес живий, вікно сховане. Показуємо його згорнутим без активації — у панелі задач, не на екрані.
+    foreach ($candidate in $all) {
+        $hidden = [VU]::HiddenQtWindow([uint32]$candidate.Id)
+        if ($hidden -ne [IntPtr]::Zero) { [void][VU]::ShowWindow($hidden, 7); Start-Sleep -Milliseconds 800; Give-BackForeground $hidden; break }
+    }
+    $proc = Get-Process -Name Viber -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+}
+if (-not $proc) { Reply @{ ok = $false; reason = $(if ($all.Count) { 'viber_desktop_window_missing' } else { 'viber_desktop_not_running' }) } }
 
 # Головне вікно: пошук серед вікон процесу надійний не завжди, тому запасний шлях — дескриптор головного вікна.
 $win = $null
@@ -86,6 +155,8 @@ $hwnd = [IntPtr]$win.Current.NativeWindowHandle
 if ($Command -eq 'window') {
     $iconic = [VU]::IsIconic($hwnd)
     if ($Button -eq 'restore' -and $iconic) { [void][VU]::ShowWindow($hwnd, 4); Start-Sleep -Milliseconds 700 }   # SW_SHOWNOACTIVATE: відновити без активації
+    # Під усі вікна (HWND_BOTTOM, без руху, розміру й активації): гра чи робоче вікно людини лишаються зверху, а знімок вікна й кліки PostMessage працюють і так.
+    if ($Button -eq 'restore' -or $Button -eq 'bottom') { [void][VU]::SetWindowPos($hwnd, [IntPtr]1, 0, 0, 0, 0, 0x0013); Give-BackForeground $hwnd }
     if ($Button -eq 'minimize' -and -not $iconic) { [void][VU]::ShowWindow($hwnd, 7) }                            # SW_SHOWMINNOACTIVE
     Reply @{ ok = $true; iconic = [bool]$iconic; zoomed = [bool][VU]::IsZoomed($hwnd) }
 }
