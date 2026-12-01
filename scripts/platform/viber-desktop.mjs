@@ -215,6 +215,14 @@ async function clearDialogs(status) {
   let current = status;
   for (let round = 0; round < 4 && current.popups?.length; round += 1) {
     const popup = current.popups[0];
+    // Перегляд фото, що лишився від минулої задачі (2026-12-01: «MARMARIS BUS» — непідтверджена відправка, вікно з фото висіло, і наступний
+    // чат зупинився як «невідоме вікно»). Закриваємо «×» без відправки: нове фото для нового чату додається з нуля.
+    if (current.previewOpen) {
+      await act('preview-close', [], 'preview-close').catch(() => {});
+      await sleep(700);
+      current = await uia('status');
+      continue;
+    }
     // Вікно вступу в спільноту, що лишилось від минулої спроби: закриваємо «×» (ніколи не вступаємо тут).
     if ((popup.buttons || []).some(isJoinButton)) {
       await act('close-popup', [], 'close-popup');
