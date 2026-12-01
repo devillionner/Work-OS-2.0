@@ -129,6 +129,8 @@ const dialog = (command, extra = [], timeout = 30_000) => ps(DIALOG, ['-Command'
 
 /** Результат дії помічника: фокус забрано — запам'ятати для довгої паузи (дія вже виконана, тож задачу доводимо до кінця). */
 function noteFocus(result, what) {
+  // Журнал: яка дія на мить перехопила активне вікно (повернуто одразу) — щоб прибрати її зовсім.
+  if (result?.focusRestored) console.warn(`Viber Desktop: дія «${what}» на мить стала активним вікном; повернуто людині.`);
   if (result?.focusStolen) { focusStolenAt = Date.now(); console.warn(`Viber Desktop: дія «${what}» забрала активне вікно у людини; Viber піде на паузу.`); }
   return result;
 }
@@ -258,7 +260,9 @@ async function snapshot(code, detail) {
  */
 async function notWhileFullscreen() {
   const fg = await uia('foreground').catch(() => null);
-  if (fg?.ok && fg.fullscreen) throw new DesktopStop('viber_desktop_user_fullscreen', 'env', `відкрито на весь екран: ${fg.app || 'гра чи відео'}`);
+  // Лише ексклюзивний повний екран (SHQueryUserNotificationState = 3): там гру згортає навіть мить чужого вікна. Гра у вікні без рамки
+  // не згортається, а вікно Viber стоїть за межами екрана, тож автопост іде й під час гри.
+  if (fg?.ok && fg.exclusive) throw new DesktopStop('viber_desktop_user_fullscreen', 'env', `гра в повноекранному режимі: ${fg.app || 'гра'}`);
 }
 
 /**
@@ -698,7 +702,7 @@ export async function runViberDesktop(action, payload = {}, { shouldAbort = () =
     // Вікно лишилось за межами екрана (runner упав посеред задачі): повертаємо його на місце, щоб людина бачила Viber, коли відкриє.
     if (!backTimer && existsSync(OFFSCREEN_FILE())) await uia('window', ['-Button', 'back']).catch(() => {});
     const fg = await uia('foreground').catch(() => null);
-    if (fg?.ok && fg.fullscreen) return { ok: false, status: 'blocked', reason: 'viber_desktop_user_fullscreen', severity: 'env', detail: `відкрито на весь екран: ${fg.app || 'гра чи відео'}` };
+    if (fg?.ok && fg.exclusive) return { ok: false, status: 'blocked', reason: 'viber_desktop_user_fullscreen', severity: 'env', detail: `гра в повноекранному режимі: ${fg.app || 'гра'}` };
     let status = await uia('status');
     // Viber не запущено: запускаємо сам у фоні, людині нічого запускати не треба (status кличеться лише поки автопост активний чи відкрита картка).
     if (status.reason === 'viber_desktop_not_running') {

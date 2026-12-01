@@ -102,6 +102,9 @@ public class VU {
   }
   [StructLayout(LayoutKind.Sequential)] public struct MONITORINFO { public int cbSize; public RECT rcMonitor, rcWork; public uint dwFlags; }
   [DllImport("user32.dll")] public static extern IntPtr MonitorFromWindow(IntPtr h, uint flags);
+  /// Стан користувача для сповіщень: 3 — ексклюзивний повний екран Direct3D (гра згорнеться від будь-якої активації іншого вікна),
+  /// 2 — інша програма на весь екран (вікно без рамки, презентація).
+  [DllImport("shell32.dll")] public static extern int SHQueryUserNotificationState(out int state);
   [DllImport("user32.dll")] public static extern bool GetMonitorInfo(IntPtr m, ref MONITORINFO i);
   /// Активне вікно займає весь монітор (гра, відео на весь екран). Робочий стіл і панель задач не рахуються.
   public static bool ForegroundFullscreen(out uint pid) {
@@ -157,7 +160,8 @@ if ($Command -eq 'foreground') {
     $fgPid = [uint32]0
     $full = [VU]::ForegroundFullscreen([ref]$fgPid)
     $fgName = if ($fgPid) { (Get-Process -Id $fgPid -ErrorAction SilentlyContinue).ProcessName } else { '' }
-    Reply @{ ok = $true; fullscreen = ($full -and $fgName -ne 'Viber'); app = [string]$fgName }
+    $quns = 0; [void][VU]::SHQueryUserNotificationState([ref]$quns)
+    Reply @{ ok = $true; fullscreen = ($full -and $fgName -ne 'Viber'); exclusive = ($quns -eq 3); quns = $quns; app = [string]$fgName }
 }
 $all = @(Get-Process -Name Viber -ErrorAction SilentlyContinue)
 if ($Command -eq 'launch') {

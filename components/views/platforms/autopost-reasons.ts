@@ -5,7 +5,7 @@ const REASONS: Record<string, string> = {
   viber_desktop_dialog: 'У Viber Desktop відкрито діалог (наприклад, відновлення історії чи сповіщення): закрий його, тоді статус оновиться.',
   viber_desktop_pending: 'Автопост Viber на Windows вимкнений у налаштуваннях runner (WORK_OS_VIBER_DESKTOP=0). Telegram і WhatsApp працюють.',
   viber_ocr_unavailable: 'Viber чекає на розпізнавання тексту з українською мовою: без нього він не може перевірити назву чату й нічого не надсилає. Telegram і WhatsApp працюють.',
-  viber_desktop_user_fullscreen: 'Viber чекає: на ПК відкрита гра чи відео на весь екран, а будь-яка дія у Viber могла б на мить згорнути її. Продовжить сам, щойно повноекранне вікно закриється. Telegram і WhatsApp працюють.',
+  viber_desktop_user_fullscreen: 'Viber чекає: гра відкрита в повноекранному режимі, а там будь-яка дія у Viber на мить згорнула б її. Щоб автопост ішов під час гри, постав у грі режим «Вікно без рамки» (Borderless). Telegram і WhatsApp працюють.',
   viber_desktop_focus_stolen: 'Дії у Viber Desktop забирали активне вікно й перемикали екран. Автопост Viber на паузі, щоб не заважати. Перенеси вікно Viber на робочий стіл, де ти працюєш, і натисни «Перевірити й продовжити».',
   viber_desktop_minimized: 'Вікно Viber Desktop згорнуте й не відновилось. Розгорни його й повтори.',
   viber_desktop_window_missing: 'Viber Desktop запущений, але його вікно не знайдено. Runner повертає вікно з трею сам; якщо це повторюється, перезапусти Viber.',
