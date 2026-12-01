@@ -6,7 +6,7 @@
 $ErrorActionPreference = 'Continue'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 [Console]::InputEncoding = [System.Text.Encoding]::UTF8
-$allowed = @('viber-uia.ps1', 'viber-vision.ps1', 'viber-dialog.ps1')
+$allowed = @('viber-uia.ps1', 'viber-vision.ps1', 'viber-dialog.ps1', 'viber-mute.ps1')
 $marker = [string][char]1
 while ($true) {
     $line = [Console]::In.ReadLine()

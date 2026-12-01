@@ -30,6 +30,8 @@ const SCRIPTS = join(dirname(fileURLToPath(import.meta.url)), '..', 'windows');
 const UIA = join(SCRIPTS, 'viber-uia.ps1');
 const VISION = join(SCRIPTS, 'viber-vision.ps1');
 const DIALOG = join(SCRIPTS, 'viber-dialog.ps1');
+// Звук Viber у мікшері Windows вимкнено (рішення власника 2026-12-01: «звук Вайберу дратує»); сесія з'являється з першим звуком, тож повторюємо.
+const MUTE = join(SCRIPTS, 'viber-mute.ps1');
 const b64 = (text) => Buffer.from(String(text), 'utf8').toString('base64');
 
 const POST_TIMEOUT_MS = 4 * 60_000;
@@ -309,6 +311,7 @@ async function prepare(onStep) {
 }
 
 async function finish(context) {
+  await ps(MUTE, [], 20_000).catch(() => {});
   if (!context?.restored && !existsSync(OFFSCREEN_FILE())) return;
   if (backTimer) clearTimeout(backTimer);
   backTimer = setTimeout(() => { backTimer = null; if (!busy) void uia('window', ['-Button', 'back']).catch(() => {}); }, BACK_AFTER_MS);
