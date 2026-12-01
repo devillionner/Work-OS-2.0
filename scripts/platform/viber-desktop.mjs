@@ -261,7 +261,7 @@ async function snapshot(code, detail) {
 async function notWhileFullscreen() {
   const fg = await uia('foreground').catch(() => null);
   // Лише ексклюзивний повний екран (SHQueryUserNotificationState = 3): там гру згортає навіть мить чужого вікна. Гра у вікні без рамки
-  // не згортається, а вікно Viber стоїть за межами екрана, тож автопост іде й під час гри.
+  // не згортається, а вікно Viber стоїть під усіма вікнами, тож автопост іде й під час гри.
   if (fg?.ok && fg.exclusive) throw new DesktopStop('viber_desktop_user_fullscreen', 'env', `гра в повноекранному режимі: ${fg.app || 'гра'}`);
 }
 
@@ -293,7 +293,7 @@ async function prepare(onStep) {
     status = await launchInBackground();
   }
   if (!status.ok) throw new DesktopStop(status.reason === 'viber_desktop_window_missing' ? 'viber_desktop_window_missing' : 'viber_desktop_helper_error', 'env', status.detail || '');
-  // Viber на час партії завжди працює за межами екрана: живе вікно, якого ніде не видно, ні поверх гри, ні під нею; після партії
+  // Viber на час партії завжди стоїть на екрані під усіма вікнами (не за межами: там Qt не оновлює стрічку), його не видно ні поверх гри, ні під нею; після партії
   // повертається на своє місце згорнутим. Відкрите вікно теж ховаємо (рішення власника 2026-11-30: з клієнтами він переписується з телефону).
   if (backTimer) { clearTimeout(backTimer); backTimer = null; }
   let restored = false;

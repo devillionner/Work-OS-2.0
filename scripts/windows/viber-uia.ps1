@@ -221,8 +221,10 @@ if ($Command -eq 'window') {
         }
         # Розмір як у звичайного (не розгорнутого) вікна, але не менший за 1100×700, щоб розмова й шапка вміщались.
         $w = [Math]::Max(1100, $wp.rcNormal.R - $wp.rcNormal.L); $h = [Math]::Max(700, $wp.rcNormal.B - $wp.rcNormal.T)
-        $left = [VU]::GetSystemMetrics(76) - $w - 400                                         # SM_XVIRTUALSCREEN: лівий край усіх моніторів
-        $top = [VU]::GetSystemMetrics(77)                                                      # SM_YVIRTUALSCREEN
+        # 3.24.18: НЕ за межами екрана — там Qt не оновлює сцену й дерево UIA (2026-12-01 пробна відправка дійшла, а стрічка в UIA лишилась
+        # старою: «не підтверджено», «розмова не з'явилась»). Вікно стоїть на основному моніторі, під усіма вікнами (HWND_BOTTOM) і без
+        # активації: під грою чи робочими вікнами його не видно, а Viber малює й оновлюється як звичайне вікно.
+        $left = 30; $top = 30
         $wp.flags = 0; $wp.showCmd = 4                                                       # SW_SHOWNOACTIVATE
         $wp.rcNormal.L = $left; $wp.rcNormal.T = $top; $wp.rcNormal.R = $left + $w; $wp.rcNormal.B = $top + $h
         [void][VU]::SetWindowPlacement($hwnd, [ref]$wp)
