@@ -253,6 +253,15 @@ async function snapshot(code, detail) {
 }
 
 /**
+ * Людина в грі чи відео на весь екран — Viber не чіпаємо (рішення власника 2026-12-01: «без забору фокусу мого екрана в грі»).
+ * Навіть коротка активація чужого вікна згортає повноекранну гру. Платформа чекає й перевіряє знову; Telegram і WhatsApp працюють.
+ */
+async function notWhileFullscreen() {
+  const fg = await uia('foreground').catch(() => null);
+  if (fg?.ok && fg.fullscreen) throw new DesktopStop('viber_desktop_user_fullscreen', 'env', `відкрито на весь екран: ${fg.app || 'гра чи відео'}`);
+}
+
+/**
  * Запускає Viber Desktop сам, у фоні: згорнутим і без активації (`launch` у viber-uia.ps1), людині лишається її вікно (гра, браузер).
  * Чекає, поки з'явиться головне вікно (до хвилини). Повертає свіжий `status` або кидає `viber_desktop_not_running`.
  */
@@ -272,6 +281,7 @@ async function prepare(onStep) {
   if (Date.now() - focusStolenAt < FOCUS_PAUSE_MS) {
     throw new DesktopStop('viber_desktop_focus_stolen', 'env', 'дії у Viber забирали активне вікно; пауза, щоб не заважати. Перенеси вікно Viber на робочий стіл, де ти працюєш, чи поверни автопост кнопкою');
   }
+  await notWhileFullscreen();
   if (!(await ocrAvailable())) throw new DesktopStop('viber_ocr_unavailable', 'env', 'немає розпізнавання тексту з кирилицею');
   let status = await uia('status');
   if (status.reason === 'viber_desktop_not_running') {
@@ -577,7 +587,11 @@ async function verifyPreviewTarget(name) {
   const match = bestOcrMatch(name, texts, { lines: 1 });
   // Прочитано впевнено інше ім'я — це не наш чат: закриваємо перегляд без відправки. Нечитабельно — довіряємо шапці, перевіреній секунди тому.
   const words = wordCoverMatch(name, texts);
-  if (!match.matched && !words.matched && match.observed.length >= 4 && match.score < 0.5 && words.coverage < 0.3) {
+  // Смуга вгорі вікна в невеликому вікні (за екраном воно 1100 px) захоплює й кнопки Viber («Viber Out», «ChatGPT»): рядок OCR
+  // «My Notes Viber Out 5 ChatGP» містить назву цілком, але повна схожість низька. Назва (від 4 літер скелета) всередині рядка — збіг.
+  const target = nameSkeleton(name);
+  const contained = target.length >= 4 && texts.some((t) => [t.text, ...(t.lines || [])].some((line) => nameSkeleton(String(line || '')).includes(target)));
+  if (!contained && !match.matched && !words.matched && match.observed.length >= 4 && match.score < 0.5 && words.coverage < 0.3) {
     await act('preview-close', [], 'preview-close').catch(() => {});
     throw new DesktopStop('target_unconfirmed', 'before', `у перегляді фото отримувач «${match.observed}», очікувався «${name}»`, match.observed);
   }
@@ -683,6 +697,8 @@ export async function runViberDesktop(action, payload = {}, { shouldAbort = () =
     if (Date.now() - focusStolenAt < FOCUS_PAUSE_MS) return { ok: false, status: 'blocked', reason: 'viber_desktop_focus_stolen', severity: 'env', detail: 'дії у Viber забирали активне вікно у людини' };
     // Вікно лишилось за межами екрана (runner упав посеред задачі): повертаємо його на місце, щоб людина бачила Viber, коли відкриє.
     if (!backTimer && existsSync(OFFSCREEN_FILE())) await uia('window', ['-Button', 'back']).catch(() => {});
+    const fg = await uia('foreground').catch(() => null);
+    if (fg?.ok && fg.fullscreen) return { ok: false, status: 'blocked', reason: 'viber_desktop_user_fullscreen', severity: 'env', detail: `відкрито на весь екран: ${fg.app || 'гра чи відео'}` };
     let status = await uia('status');
     // Viber не запущено: запускаємо сам у фоні, людині нічого запускати не треба (status кличеться лише поки автопост активний чи відкрита картка).
     if (status.reason === 'viber_desktop_not_running') {

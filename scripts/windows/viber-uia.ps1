@@ -21,7 +21,7 @@
 # Важливо: Viber НЕ віддає через UIA назву чату (ні в шапці, ні в списку, ні в перегляді фото): ця команда нічого не знає про те, який чат відкрито.
 # Тому вона не вирішує, КУДИ писати; запобіжник «це саме потрібний чат» (OCR шапки) мусить бути окремим і до `send`/`preview-send`.
 param(
-    [Parameter(Mandatory = $true)][ValidateSet('status', 'info', 'window', 'geometry', 'messages', 'set-text', 'clear', 'send', 'search', 'search-clear', 'open-row', 'attach', 'preview', 'preview-caption', 'preview-send', 'preview-close', 'scroll-bottom', 'wheel', 'dismiss', 'open-link', 'close-popup', 'leave-search', 'open-notes', 'launch')][string]$Command,
+    [Parameter(Mandatory = $true)][ValidateSet('status', 'info', 'window', 'geometry', 'messages', 'set-text', 'clear', 'send', 'search', 'search-clear', 'open-row', 'attach', 'preview', 'preview-caption', 'preview-send', 'preview-close', 'scroll-bottom', 'wheel', 'dismiss', 'open-link', 'close-popup', 'leave-search', 'open-notes', 'launch', 'foreground')][string]$Command,
     [string]$TextBase64 = '',
     [string]$ExpectBase64 = '',
     [string]$Button = 'OK',
@@ -100,6 +100,23 @@ public class VU {
     if (!CreateProcess(exe, "\"" + exe + "\"", IntPtr.Zero, IntPtr.Zero, false, 0, IntPtr.Zero, System.IO.Path.GetDirectoryName(exe), ref si, out pi)) return 0;
     CloseHandle(pi.hThread); CloseHandle(pi.hProcess); return pi.dwProcessId;
   }
+  [StructLayout(LayoutKind.Sequential)] public struct MONITORINFO { public int cbSize; public RECT rcMonitor, rcWork; public uint dwFlags; }
+  [DllImport("user32.dll")] public static extern IntPtr MonitorFromWindow(IntPtr h, uint flags);
+  [DllImport("user32.dll")] public static extern bool GetMonitorInfo(IntPtr m, ref MONITORINFO i);
+  /// Активне вікно займає весь монітор (гра, відео на весь екран). Робочий стіл і панель задач не рахуються.
+  public static bool ForegroundFullscreen(out uint pid) {
+    pid = 0;
+    IntPtr h = GetForegroundWindow();
+    if (h == IntPtr.Zero) return false;
+    GetWindowThreadProcessId(h, out pid);
+    var sb = new System.Text.StringBuilder(64); GetClassName(h, sb, 64);
+    string cls = sb.ToString();
+    if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd") return false;
+    RECT r; if (!GetWindowRect(h, out r)) return false;
+    var mi = new MONITORINFO(); mi.cbSize = Marshal.SizeOf(mi);
+    if (!GetMonitorInfo(MonitorFromWindow(h, 2), ref mi)) return false;
+    return r.L <= mi.rcMonitor.L && r.T <= mi.rcMonitor.T && r.R >= mi.rcMonitor.R && r.B >= mi.rcMonitor.B;
+  }
   public struct RECT { public int L, T, R, B; }
   public struct POINT { public int X, Y; }
 }
@@ -135,6 +152,13 @@ function Give-BackForeground([IntPtr]$own) {
     }
 }
 
+# Людина в грі чи відео на весь екран: адаптер у цей час Viber не чіпає (2026-12-01 тестова відправка на мить забрала фокус у гри).
+if ($Command -eq 'foreground') {
+    $fgPid = [uint32]0
+    $full = [VU]::ForegroundFullscreen([ref]$fgPid)
+    $fgName = if ($fgPid) { (Get-Process -Id $fgPid -ErrorAction SilentlyContinue).ProcessName } else { '' }
+    Reply @{ ok = $true; fullscreen = ($full -and $fgName -ne 'Viber'); app = [string]$fgName }
+}
 $all = @(Get-Process -Name Viber -ErrorAction SilentlyContinue)
 if ($Command -eq 'launch') {
     if ($all.Count) { Reply @{ ok = $true; already = $true } }

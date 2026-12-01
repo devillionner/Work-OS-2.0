@@ -60,6 +60,7 @@ export const VIBER_ENV_REASON_TEXT = {
   viber_unsupported_platform: 'Автопост Viber працює лише на Linux',
   viber_desktop_pending: 'Viber Desktop: автопост вимкнений у runner.env (WORK_OS_VIBER_DESKTOP=0)',
   viber_ocr_unavailable: 'Немає розпізнавання тексту з кирилицею для Viber',
+  viber_desktop_user_fullscreen: 'Viber чекає, поки закриється гра чи відео на весь екран',
   viber_desktop_focus_stolen: 'Дії у Viber Desktop забирали активне вікно: автопост на паузі',
   viber_desktop_minimized: 'Вікно Viber Desktop згорнуте',
   viber_desktop_window_missing: 'Не знайдено головне вікно Viber Desktop',
