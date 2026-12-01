@@ -483,6 +483,8 @@ async function openChat(name, guard, onStep, url = '', { search = false } = {}) 
   if (name === 'My Notes') {
     // «My Notes» — кругла кнопка над списком чатів; пошук у Viber Desktop ненадійний (режим пошуку ховає розмову з дерева UIA).
     onStep?.('open', 'відкриваю My Notes');
+    // У режимі пошуку (ліворуч «Recent searches») кнопки «My Notes» немає: спершу Escape (розмову не закриває).
+    await act('leave-search', [], 'leave-search').catch(() => {});
     const notes = await act('open-notes', [], 'open-notes');
     if (notes.ok) {
       const header = await waitFor(() => readHeader(name, guard, 4_000).catch(() => null), (h) => h?.full, 8_000, 900, guard);

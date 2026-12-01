@@ -439,13 +439,13 @@ function ListRows() {
     # Результати пошуку — розділи («Conversations», «Bots»…): група delegateLoader на весь розділ, без дітей; заголовок розділу має кнопку
     # PrimaryButton праворуч. Рядки всередині — по 72 px від верху групи до заголовка наступного розділу.
     $headers = @()
-    foreach ($n in (FindAllById 'ApplicationWindowContentControl\.PrimaryButton_QMLTYPE_\d+(_QML_\d+)?$' 'ControlType.Button')) { $hr = RectOf $n; if ($hr -and $hr.x -lt 300) { $headers += $hr.y } }
+    foreach ($n in (FindAllById 'ApplicationWindowContentControl\.PrimaryButton_QMLTYPE_\d+(_QML_\d+)?$' 'ControlType.Button')) { $hr = RectOf $n; if ($hr -and ($hr.x - $winRect.L) -lt 300) { $headers += $hr.y } }
     $headers = @($headers | Sort-Object)
     foreach ($n in (FindAllById '(^|\.)delegateLoader$' 'ControlType.Group')) {
         $r = RectOf $n
         if (-not $r -or $r.h -lt 50 -or $r.w -lt 200 -or $r.w -gt 420) { continue }
         if ($stackRect -and $r.x -ge $stackRect.x) { continue }
-        if ($r.y -lt 120 -or $r.y -gt $winRect.B) { continue }
+        if (($r.y - $winRect.T) -lt 120 -or $r.y -gt $winRect.B) { continue }
         if ($r.h -le 140) { if (($r.y + $r.h) -le $winRect.B) { $rows += $r }; continue }
         $bottom = [Math]::Min($r.y + $r.h, $winRect.B)
         foreach ($hy in $headers) { if ($hy -gt $r.y) { $bottom = [Math]::Min($bottom, $hy - 10); break } }
@@ -534,10 +534,12 @@ switch ($Command) {
     'open-notes' {
         # Швидкий перехід у «My Notes»: найлівіший круглий значок (≈32×32) над списком чатів (у звичайному вигляді — група delegateLoader,
         # у режимі пошуку — TabComponent). Якщо там інший чат, адаптер це побачить за шапкою й нічого не надішле.
+        # Координати — відносно вікна: з 3.24.12 вікно на час партії стоїть за межами екрана (x < 0), і абсолютні межі ловили не ту кнопку.
+        $wr = New-Object VU+POINT; [void][VU]::ClientToScreen($hwnd, [ref]$wr)   # початок клієнтської області (без рамки й заголовка)
         $best = $null
         foreach ($n in $nodes) {
             $r = RectOf $n
-            if (-not $r -or $r.x -ge 40 -or $r.y -lt 100 -or $r.y -gt 220 -or $r.w -lt 26 -or $r.w -gt 40 -or $r.h -lt 26 -or $r.h -gt 40) { continue }
+            if (-not $r -or ($r.x - $wr.X) -ge 60 -or ($r.y - $wr.Y) -lt 40 -or ($r.y - $wr.Y) -gt 220 -or $r.w -lt 26 -or $r.w -gt 40 -or $r.h -lt 26 -or $r.h -gt 40) { continue }
             if (-not $best -or $r.x -lt $best.x) { $best = $r }
         }
         if (-not $best) { Reply @{ ok = $false; reason = 'notes_tab_not_found' } }
