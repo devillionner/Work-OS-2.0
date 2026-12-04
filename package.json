@@ -1,6 +1,6 @@
 {
   "name": "work-os-2",
-  "version": "3.24.22",
+  "version": "3.24.23",
   "private": true,
   "engines": {
     "node": ">=22.13.0"

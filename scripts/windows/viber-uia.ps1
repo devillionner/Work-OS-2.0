@@ -291,7 +291,13 @@ while ($queue.Count -gt 0 -and $nodes.Count -lt 1500) {
     $nodes.Add($element)
     if ($depth -ge 14 -or $current.AutomationId -match '(^|.)delegateLoader$') { continue }
     $child = $Walker.GetFirstChild($element)
-    while ($child -ne $null) { $queue.Enqueue(@($child, ($depth + 1))); $child = $Walker.GetNextSibling($child) }
+    $forward = New-Object System.Collections.Generic.HashSet[string]
+    while ($child -ne $null) { [void]$forward.Add(($child.GetRuntimeId() -join '.')); $queue.Enqueue(@($child, ($depth + 1))); $child = $Walker.GetNextSibling($child) }
+    # Рекламний AdsWebView рве ланцюжок сусідів (3.24.23, 04.12): після нього GetNextSibling іде вже до дітей вікна, і права панель
+    # (SplitView з розмовою) з першого дитини не досяжна, хоча GetLastChild її віддає. Тому ще йдемо від останньої дитини назад,
+    # доки не зустрінемо вже знайдену.
+    $child = $Walker.GetLastChild($element)
+    while ($child -ne $null -and $forward.Add(($child.GetRuntimeId() -join '.'))) { $queue.Enqueue(@($child, ($depth + 1))); $child = $Walker.GetPreviousSibling($child) }
 }
 
 function IdOf($n) { return [string]$n.Current.AutomationId }
@@ -430,7 +436,8 @@ $popups = @()
 # Підказки-тости Viber (`ToastBubbleHighlights` — кнопка «Show highlight» над стрічкою, 2026-11-30) теж QQuickPopupItem, але нічого
 # не блокують і закрити їх Escape не можна: їх не рахуємо, інакше адаптер бачив «невідоме вікно» й стояв (партія 39/97 о 11:21).
 foreach ($n in $nodes) {
-    if ($n.Current.ClassName -eq 'QQuickPopupItem' -and $n.Current.AutomationId -notlike '*ToastBubble*') {
+    # Спливна підказка з текстом останнього повідомлення чату (`LastMessageToolTip`, ToolTip) теж не діалог (3.24.23, 04.12).
+    if ($n.Current.ClassName -eq 'QQuickPopupItem' -and $n.Current.AutomationId -notlike '*ToastBubble*' -and $n.Current.AutomationId -notlike '*LastMessageToolTip*' -and $n.Current.ControlType.ProgrammaticName -ne 'ControlType.ToolTip') {
         $buttons = @()
         $kid = $Walker.GetFirstChild($n)
         while ($kid -ne $null) { if ($kid.Current.ControlType.ProgrammaticName -eq 'ControlType.Button' -and $kid.Current.Name) { $buttons += $kid.Current.Name }; $kid = $Walker.GetNextSibling($kid) }
