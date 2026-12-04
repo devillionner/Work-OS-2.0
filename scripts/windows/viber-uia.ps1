@@ -97,7 +97,10 @@ public class VU {
   public static int StartMinimized(string exe) {
     var si = new STARTUPINFO(); si.cb = Marshal.SizeOf(si); si.dwFlags = 1; si.wShowWindow = 7;
     PROCESS_INFORMATION pi;
-    if (!CreateProcess(exe, "\"" + exe + "\"", IntPtr.Zero, IntPtr.Zero, false, 0, IntPtr.Zero, System.IO.Path.GetDirectoryName(exe), ref si, out pi)) return 0;
+    // CREATE_BREAKAWAY_FROM_JOB (3.24.26): помічник живе в job-об'єкті runner (libuv: дітей убивають разом із батьком), і Viber, запущений
+    // звідси, закривався при кожному перезапуску чи оновленні runner, а свіжий запуск давав збої. Не дозволено вийти з job — запуск як раніше.
+    if (!CreateProcess(exe, "\"" + exe + "\"", IntPtr.Zero, IntPtr.Zero, false, 0x01000000, IntPtr.Zero, System.IO.Path.GetDirectoryName(exe), ref si, out pi)
+        && !CreateProcess(exe, "\"" + exe + "\"", IntPtr.Zero, IntPtr.Zero, false, 0, IntPtr.Zero, System.IO.Path.GetDirectoryName(exe), ref si, out pi)) return 0;
     CloseHandle(pi.hThread); CloseHandle(pi.hProcess); return pi.dwProcessId;
   }
   [StructLayout(LayoutKind.Sequential)] public struct MONITORINFO { public int cbSize; public RECT rcMonitor, rcWork; public uint dwFlags; }

@@ -69,7 +69,9 @@ function startRunner() {
       // перевірено 27.11). PowerShell напряму з CREATE_NO_WINDOW (windowsHide) працює й вікна не показує; трей — WinForms.
       const tray = join(ROOT, 'scripts', 'windows', 'work-os-runner-tray.ps1');
       const powershell = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-      spawn(powershell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', tray, '-Wake'], { stdio: 'ignore', windowsHide: true }).unref();
+      // detached (3.24.26): без нього libuv кладе дочірній процес у job-об'єкт, що вбиває дітей разом із батьком. 04.12 черговий вийшов
+      // після оновлення свого файла, і Windows закрив разом із ним трей: runner лишився на старому коді, а піднімати нікому.
+      spawn(powershell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', tray, '-Wake'], { stdio: 'ignore', windowsHide: true, detached: true }).unref();
     } else {
       spawn('bash', [join(ROOT, 'scripts', 'work-os-runner-launch.sh')], { detached: true, stdio: 'ignore' }).unref();
     }
