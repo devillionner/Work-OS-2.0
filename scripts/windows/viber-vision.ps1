@@ -67,10 +67,23 @@ if ($Command -eq 'langs') {
 }
 
 # Вікно Viber: дескриптор головного вікна (як у viber-uia.ps1). Згорнуте вікно знімком не відновлюємо (це робить viber-uia.ps1 window restore).
-$proc = Get-Process -Name Viber -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
-if (-not $proc) { Reply @{ ok = $false; reason = 'viber_desktop_not_running' } }
+# Як у viber-uia.ps1 (3.24.23): спершу головне вікно QML серед вікон усіх процесів Viber, а дескриптор «головного вікна процесу» — лише
+# запасний шлях: одразу після запуску він вказує на службове вікно 160×28, і знімок давав `viber_desktop_window_missing` (04.12, двічі).
+$procs = @(Get-Process -Name Viber -ErrorAction SilentlyContinue)
+if (-not $procs.Count) { Reply @{ ok = $false; reason = 'viber_desktop_not_running' } }
 $AE = [System.Windows.Automation.AutomationElement]
-$win = $AE::FromHandle($proc.MainWindowHandle)
+$win = $null
+foreach ($p in $procs) {
+    try {
+        $cond = New-Object System.Windows.Automation.PropertyCondition($AE::ProcessIdProperty, $p.Id)
+        foreach ($w in $AE::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children, $cond)) { if ($w.Current.ClassName -like 'MainWindow_*') { $win = $w } }
+    } catch { }
+    if ($win) { break }
+}
+if (-not $win) {
+    $proc = $procs | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+    if ($proc) { $win = $AE::FromHandle($proc.MainWindowHandle) }
+}
 if (-not $win -or $win.Current.ClassName -notlike 'MainWindow_*') { Reply @{ ok = $false; reason = 'viber_desktop_window_missing' } }
 $hwnd = [IntPtr]$win.Current.NativeWindowHandle
 if ([VV]::IsIconic($hwnd)) { Reply @{ ok = $false; reason = 'viber_desktop_minimized' } }

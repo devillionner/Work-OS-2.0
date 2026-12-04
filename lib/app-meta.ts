@@ -1,4 +1,4 @@
-export const APP_VERSION = '3.24.23';
+export const APP_VERSION = '3.24.24';
 export const APP_RELEASE_DATE = '2026-12-04';
 
 // User-facing copy only. Keep each note short and plain; technical details belong in docs and commits.
