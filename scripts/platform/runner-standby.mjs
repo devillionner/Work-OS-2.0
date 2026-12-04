@@ -3,7 +3,9 @@
 // до ПК не достукається.
 //   node scripts/platform/runner-standby.mjs
 // Що робить: один екземпляр (state/standby.lock), WebSocket /api/live?kind=standby тим самим токеном, що й runner (runner.env),
-// пінг раз на 30 с (на нього відповідає автовідповідь Durable Object, без D1 і без пробудження), перепідключення з паузою до 5 хв.
+// пінг раз на 30 с (на нього відповідає автовідповідь Durable Object, без D1 і без пробудження), перепідключення з паузою до 1 хв.
+// Після сну чи сплячки ПК (годинник стрибнув уперед) — одразу нове з'єднання, без очікування паузи (3.24.22: 04.12 ПК прокинувся
+// о 11:25, а черговий ще кілька хвилин чекав відкладене перепідключення, і кнопка на телефоні казала «ПК не на зв'язку»).
 // На {type:'start_runner'} запускає трей (Windows: work-os-runner-tray.ps1 -Wake; він уже сам піднімає runner, а коли трей уже працює,
 // лише будить його) чи обробник workos-runner://start на Linux. Більше нічого не читає, не шле й не виконує.
 // Переживає «Вимкнути повністю» в треї (вимикаються runner і трей, а не черговий). Сам виходить, коли його файл оновився: трей
@@ -24,7 +26,9 @@ const PING = JSON.stringify({ type: 'ping' });
 const PONG = JSON.stringify({ type: 'pong' });
 const PING_MS = 30_000;
 const RECONNECT_MIN_MS = 2_000;
-const RECONNECT_MAX_MS = 300_000;
+const RECONNECT_MAX_MS = 60_000;
+const TICK_MS = 5_000;
+const WAKE_JUMP_MS = 20_000;
 const START_GAP_MS = 20_000;
 
 const lockFile = () => join(stateDir(), 'standby.lock');
@@ -86,11 +90,14 @@ function channelUrl(base, token) {
 }
 
 function connect(base, token, state) {
+  state.timer = null;
   let ws;
   try { ws = new WebSocket(channelUrl(base, token)); } catch { schedule(base, token, state); return; }
   let settled = false;
   let keepalive = null;
   let awaitingPong = false;
+  // Примусовий розрив (після сну): закриваємо старий сокет без нового відкладеного підключення, нове ставить watchWake.
+  state.drop = () => { if (settled) return; settled = true; if (keepalive) clearInterval(keepalive); try { ws.close(); } catch { /* уже закритий */ } };
   const down = () => {
     if (settled) return;
     settled = true;
@@ -100,6 +107,7 @@ function connect(base, token, state) {
   };
   ws.addEventListener('open', () => {
     state.delay = RECONNECT_MIN_MS;
+    if (state.announce) { log(state.announce); state.announce = '';}
     keepalive = setInterval(() => {
       // Без відповіді на попередній пінг — напіввідкритий сокет (сон, зміна мережі): перепідключаємось.
       if (awaitingPong) { down(); return; }
@@ -118,7 +126,24 @@ function connect(base, token, state) {
 function schedule(base, token, state) {
   const delay = state.delay;
   state.delay = Math.min(RECONNECT_MAX_MS, state.delay * 2);
-  setTimeout(() => connect(base, token, state), delay);
+  state.timer = setTimeout(() => connect(base, token, state), delay);
+}
+
+/** Сон ПК видно за стрибком годинника між тіками: тоді старий сокет мертвий, а відкладене перепідключення ще чекає. */
+function watchWake(base, token, state) {
+  let last = Date.now();
+  setInterval(() => {
+    const now = Date.now();
+    const gap = now - last;
+    last = now;
+    if (gap < WAKE_JUMP_MS) return;
+    if (state.timer) { clearTimeout(state.timer); state.timer = null; }
+    state.drop?.();
+    state.drop = null;
+    state.delay = RECONNECT_MIN_MS;
+    state.announce = `На зв'язку після сну ПК (≈ ${Math.round(gap / 60000)} хв).`;
+    connect(base, token, state);
+  }, TICK_MS);
 }
 
 function main() {
@@ -134,7 +159,9 @@ function main() {
     try { const item = statSync(SELF); if (selfSig && `${item.mtimeMs}|${item.size}` !== selfSig) process.exit(0); } catch { /* файл замінюється */ }
   }, 60_000);
   log('Черговий запущений.');
-  connect(base, token, { delay: RECONNECT_MIN_MS });
+  const state = { delay: RECONNECT_MIN_MS, timer: null, drop: null, announce: '' };
+  connect(base, token, state);
+  watchWake(base, token, state);
 }
 
 main();
