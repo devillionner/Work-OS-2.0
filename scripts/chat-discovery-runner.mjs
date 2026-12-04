@@ -137,6 +137,17 @@ const rootDir=join(dirname(fileURLToPath(import.meta.url)),'..');
 let siteVersion='';
 let selfUpdating=false;
 let selfUpdateRetry=null;
+let selfUpdateFailedAt=0;
+let selfUpdateApplied=false;
+// Оновлення під час партії (3.24.25): DO видає наступну задачу одразу після попередньої, тож вільної миті для оновлення не було, і runner
+// цілу партію лишався на старому коді (04.12: виправлення 3.24.23 не дійшло, ≈ 13 чатів Viber хибно «не вдалося вступити»). Поки на сайті
+// нова версія, нові задачі автопосту повертаються в чергу (пауза 60 с, без спроби), runner оновлюється між чатами, а трей перезапускає його.
+function selfUpdatePending(){
+  if(selfUpdateApplied)return true;
+  if(!siteVersion||!readInstalledPackage(rootDir)||Date.now()-selfUpdateFailedAt<30*60_000)return false;
+  const current=runnerVersion();
+  return Boolean(current)&&current!==siteVersion;
+}
 // Runner, поставлений із сайту (поруч лежить RUNNER-PACKAGE.json), підтягує версію сайту сам; робоча копія репозиторію не чіпається.
 async function maybeSelfUpdate(){
   if(!siteVersion||selfUpdating||!readInstalledPackage(rootDir))return;
@@ -146,15 +157,17 @@ async function maybeSelfUpdate(){
   // 97 задач у черзі), тримала «активність» годинами, і runner не оновлювався, хоча виправлення паузи вже було на сайті. Файли міняються
   // атомарно, а трей перезапускає runner лише коли він не `working`; задачі черги DO поверне після перепідключення (`runner_state`).
   if(runnerBusyNow()){
-    if(!selfUpdateRetry)selfUpdateRetry=setTimeout(()=>{selfUpdateRetry=null;void maybeSelfUpdate();},2*60_000);
+    if(!selfUpdateRetry)selfUpdateRetry=setTimeout(()=>{selfUpdateRetry=null;void maybeSelfUpdate();},20_000);
     return;
   }
   selfUpdating=true;
   try{
     console.log(`Версія сайту ${siteVersion}, runner ${current}: завантажую оновлення.`);
     const next=await updateFromSite({baseUrl,rootDir,expectedVersion:siteVersion,log:(line)=>console.log(line)});
+    selfUpdateApplied=true;
     console.log(`Runner оновлено до ${next}; іконка в треї перезапустить його, коли він не працюватиме.`);
   }catch(error){
+    selfUpdateFailedAt=Date.now();
     console.warn(`Не вдалося оновити runner із сайту: ${error instanceof Error?error.message:String(error)}`);
     if(!selfUpdateRetry)selfUpdateRetry=setTimeout(()=>{selfUpdateRetry=null;void maybeSelfUpdate();},30*60_000);
   }finally{selfUpdating=false;}
@@ -1804,6 +1817,12 @@ function onLiveMessage(ws,raw){
         sendReliable(finished.message);
         return;
       }
+    }
+    if(message.process==='autopost'&&selfUpdatePending()){
+      console.log(`Задача ${task.jobId||''} повернута в чергу: спершу оновлення runner до ${siteVersion||'нової версії'}.`);
+      releaseTask(ws,'autopost',task,0,'',Date.now()+60_000);
+      void maybeSelfUpdate();
+      return;
     }
     console.log(`Отримано задачу ${message.process}${task.kind?` (${task.kind})`:''} ${task.jobId||task.batchId||task.candidateId||''}; у черзі ${incomingTaskQueue.length}, зайнятий: ${processingTask?'так':'ні'}.`);
     enqueueTask(ws,message.process,message.task);
