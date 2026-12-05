@@ -77,8 +77,8 @@ export function createSleepInhibitor({ spawnFn = spawn, log = () => {}, onChange
     // Утримувана команда сама завершується, коли помирає runner (`tail --pid`): навіть після SIGKILL блокування не лишиться назавжди.
     const args = windows ? windowsInhibitCommand(pid) : ['--what=sleep:idle', `--who=${INHIBIT_WHO}`, `--why=${INHIBIT_WHY}`, '--mode=block', 'tail', `--pid=${pid}`, '-f', '/dev/null'];
     let spawned;
-    // Windows: detached (3.24.26), інакше job-об'єкт runner убиває помічника разом із runner, і сон від батареї не повертається одразу.
-    try { spawned = windows ? spawnFn('powershell.exe', args, { stdio: 'ignore', windowsHide: true, detached: true }) : spawnFn('systemd-inhibit', args, { stdio: 'ignore', detached: true }); }
+    // Windows: без detached (3.24.27): PowerShell у режимі detached не стартує. Якщо помічник загине разом із runner, сон від батареї повертає наступний старт runner.
+    try { spawned = windows ? spawnFn('powershell.exe', args, { stdio: 'ignore', windowsHide: true }) : spawnFn('systemd-inhibit', args, { stdio: 'ignore', detached: true }); }
     catch { unavailable = true; log(`Блокування сну недоступне: ${windows ? 'powershell.exe' : 'systemd-inhibit'} не запускається. Пропускаю.`); return; }
     child = spawned;
     const startedAt = Date.now();

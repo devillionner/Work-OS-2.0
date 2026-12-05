@@ -69,9 +69,14 @@ function startRunner() {
       // перевірено 27.11). PowerShell напряму з CREATE_NO_WINDOW (windowsHide) працює й вікна не показує; трей — WinForms.
       const tray = join(ROOT, 'scripts', 'windows', 'work-os-runner-tray.ps1');
       const powershell = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-      // detached (3.24.26): без нього libuv кладе дочірній процес у job-об'єкт, що вбиває дітей разом із батьком. 04.12 черговий вийшов
-      // після оновлення свого файла, і Windows закрив разом із ним трей: runner лишився на старому коді, а піднімати нікому.
-      spawn(powershell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', tray, '-Wake'], { stdio: 'ignore', windowsHide: true, detached: true }).unref();
+      // Через посилання workos-runner://start (3.24.27): трей тоді запускає оболонка Windows (explorer), а не черговий, і він не залежить
+      // від чергового. 3.24.26 запускав трей із `detached: true`, а PowerShell у такому режимі не стартує взагалі (05.12 команда з телефону
+      // дійшла, трей не з'явився; перевірено: detached-варіанти не створюють навіть файла). Запасний шлях — прямий запуск, як до 3.24.26.
+      try {
+        spawn(join(process.env.SystemRoot || 'C:\\Windows', 'explorer.exe'), ['workos-runner://start'], { stdio: 'ignore', windowsHide: true }).on('error', () => {}).unref();
+      } catch {
+        spawn(powershell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', tray, '-Wake'], { stdio: 'ignore', windowsHide: true }).unref();
+      }
     } else {
       spawn('bash', [join(ROOT, 'scripts', 'work-os-runner-launch.sh')], { detached: true, stdio: 'ignore' }).unref();
     }
