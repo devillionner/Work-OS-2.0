@@ -119,6 +119,12 @@ function Get-AcSleepMinutes {
     return -1
 }
 
+# Smart App Control (3.24.28): у ввімкненому стані (1) блокує бібліотеки, які runner збирає для керування Viber Desktop
+# (03.12: «Part of this app has been blocked», Viber на паузі). 0 — вимкнено, 2 — режим оцінки (Windows може сам його ввімкнути).
+function Get-SmartAppControl {
+    try { return [int](Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy' -Name VerifiedAndReputablePolicyState -ErrorAction Stop).VerifiedAndReputablePolicyState } catch { return -1 }
+}
+
 function Get-StandbyRunning {
     return [bool](Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like '*runner-standby.mjs*' } | Select-Object -First 1)
 }
@@ -279,6 +285,10 @@ if ($Check) {
     elseif (Test-ViberActivated) { Good 'Viber Desktop встановлено й увійдено' }
     else { Warn 'Viber Desktop встановлено, але не увійдено: відкрий його й увійди QR-кодом з телефону'; $problems++ }
     if (Test-Path -LiteralPath (Join-Path $Base 'ocr\ukr.traineddata.gz')) { Good 'розпізнавання тексту українською для Viber (Tesseract) є' } else { Warn 'Tesseract ще не завантажений: runner скачає його сам перед першою партією Viber' }
+    $sac = Get-SmartAppControl
+    if ($sac -eq 1) { Warn 'Smart App Control увімкнено: він блокує керування Viber. Вимкни: Безпека Windows → Керування програмами та браузером → Smart App Control → Вимкнено'; $problems++ }
+    elseif ($sac -eq 2) { Warn 'Smart App Control у режимі оцінки: Windows може сам його ввімкнути, і Viber стане. Краще вимкнути: Безпека Windows → Керування програмами та браузером → Smart App Control' }
+    elseif ($sac -eq 0) { Good 'Smart App Control вимкнено' }
     $sleep = Get-AcSleepMinutes
     if ($sleep -eq 0) { Good 'від мережі ноутбук не засинає' } elseif ($sleep -gt 0) { Warn "від мережі ноутбук засинає через $sleep хв: поки спить, runner не працює й з телефону не запуститься" }
     try {
@@ -424,6 +434,7 @@ if ($freshProfile) {
 }
 if ($viber -and -not (Test-ViberActivated)) { $todo++; Say "  $todo. Відкрий Viber Desktop і увійди QR-кодом з телефону (Viber на телефоні → QR-сканер)." }
 if (-not $viber) { $todo++; Say "  $todo. Постав Viber Desktop і увійди в нього (або працюй без Viber)." }
+if ((Get-SmartAppControl) -in 1, 2) { $todo++; Say "  $todo. Вимкни Smart App Control (Безпека Windows → Керування програмами та браузером → Smart App Control → Вимкнено): інакше Windows блокує керування Viber." }
 if ($todo -eq 0) { Say '  нічого: входи збережені, runner підключиться сам.' }
 Say ''
 Say 'Перевірити все одним кроком: та сама команда з -Check замість -Code.'

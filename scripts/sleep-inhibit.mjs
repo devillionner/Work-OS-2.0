@@ -31,14 +31,17 @@ function dcFunctions() {
 
 const encode = (lines) => ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(lines.join('\n'), 'utf16le').toString('base64')];
 
-/** Скрипт для Windows PowerShell: ES_CONTINUOUS | ES_SYSTEM_REQUIRED (0x80000001) і «сон від батареї: ніколи», поки живий runner і немає файла зняття. */
+/** Скрипт для Windows PowerShell: ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED (0x80000003) і «сон від батареї: ніколи», поки живий runner і немає файла зняття. */
 export function windowsInhibitCommand(pid, { original = originalFile(), release = releaseFile() } = {}) {
   return encode([
     "$ErrorActionPreference = 'SilentlyContinue'",
     `$orig = ${psQuote(original)}; $stop = ${psQuote(release)}`,
     ...dcFunctions(),
     `Add-Type -Namespace WorkOs -Name Power -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint esFlags);'`,
-    '[void][WorkOs.Power]::SetThreadExecutionState([uint32]2147483649)',
+    // ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED (3.24.28): на ноутбуці з Modern Standby вимкнення екрана за тайм-аутом
+    // саме переводить систему в сон (07.12 о 10:03, «Entering Modern Standby, Reason: SC_MONITORPOWER», посеред партії), і ES_SYSTEM_REQUIRED
+    // цього не тримає. Тож поки йде автопост, екран сам не гасне; кришка й кнопка живлення, як і раніше, присипляють.
+    '[void][WorkOs.Power]::SetThreadExecutionState([uint32]2147483651)',
     '$dc = Get-Dc',
     // Файл уже є — це справжнє значення людини, що лишилось від попереднього разу: не перезаписуємо нашим нулем.
     'if ($null -ne $dc -and $dc -gt 0) { if (-not (Test-Path -LiteralPath $orig)) { Set-Content -LiteralPath $orig -Value $dc -Encoding ascii }; Set-Dc 0 }',
