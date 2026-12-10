@@ -11,6 +11,27 @@ import { Button } from '@/components/ui/button';
 import { Kbd } from '@/components/ui/kbd';
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from '@/components/ui/menu';
 import { cn } from '@/lib/utils';
+import { deviceDiffersFromKyiv, kyivClock, localClock } from '@/components/views/shared/kyiv-time';
+
+/**
+ * Пристрій не в київському поясі (поїздка, інша країна): тихий підпис «За Києвом 13:05 · у тебе 11:05».
+ * Увесь час у Work OS за Києвом, тож так видно, скільки це в тебе. Годинник локальний, раз на хвилину, без мережі.
+ */
+function KyivTime({ className }: { className?: string }) {
+  const [now, setNow] = useState<number | null>(null);
+  useEffect(() => {
+    const tick = () => setNow(Date.now());
+    tick();
+    const timer = window.setInterval(tick, 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  if (now === null || !deviceDiffersFromKyiv(now)) return null;
+  return (
+    <p className={cn('m-0 whitespace-nowrap text-xs text-ink-2', className)} title="Звіти, нагадування й автопост у Work OS — за київським часом.">
+      За Києвом <span className="font-mono tabular-nums text-ink">{kyivClock(now)}</span> · у тебе <span className="font-mono tabular-nums">{localClock(now)}</span>
+    </p>
+  );
+}
 
 type Props = {
   title: string;
@@ -65,6 +86,7 @@ export function Topbar({ title, phone, user, signOutPath, enabledPlatforms, view
         <header className={cn('sticky top-0 z-20 flex items-center justify-between gap-3 px-4 transition-[padding,background-color] duration-200', compact ? 'glass-strong frost h-[calc(56px+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)]' : 'h-[calc(72px+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)]')}>
           <div className="min-w-0">
             <h1 className={cn('m-0 truncate font-medium tracking-[-0.03em]', compact ? 'text-[20px]' : 'text-[28px] leading-tight')}>{title}</h1>
+            {compact ? null : <KyivTime />}
           </div>
           <div className="flex shrink-0 items-center gap-2">
             {fallback}
@@ -81,6 +103,7 @@ export function Topbar({ title, phone, user, signOutPath, enabledPlatforms, view
     <header className="flex h-[72px] shrink-0 items-center gap-4 px-6">
       <div className="min-w-0">
         <h1 className="m-0 truncate text-[22px] font-medium leading-tight tracking-[-0.02em]">{title}</h1>
+        <KyivTime />
       </div>
       <div ref={slotRef} className="@container/slot flex min-w-0 flex-1 items-center gap-2 overflow-hidden px-1 empty:hidden" />
       <div className="ml-auto flex shrink-0 items-center gap-2.5">

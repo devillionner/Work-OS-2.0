@@ -100,7 +100,7 @@ export function SelectedChats({ view, loading, accounts, accountId, listId, list
   const hits = useMemo(() => (searching ? searchItems(items, query) : []), [items, query, searching]);
   const { capture, leave } = useBatchFlip(list, searching ? `q:${hits.slice(0, searchLimit).map((item) => item.link).join('|')}` : batch.map((item) => item.link).join('|'));
   const accountName = (id: string | null) => { const account = id ? accounts.find((item) => item.id === id) : null; return account ? `${account.name} #${account.number}` : null; };
-  const importedOn = view?.importedAt ? new Date(view.importedAt * 1000).toLocaleDateString('uk-UA') : null;
+  const importedOn = view?.importedAt ? new Date(view.importedAt * 1000).toLocaleDateString('uk-UA', { timeZone: 'Europe/Kyiv' }) : null;
 
   async function importFile(file: File) {
     setBusy('import'); setError('');

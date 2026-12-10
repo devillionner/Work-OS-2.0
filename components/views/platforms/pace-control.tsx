@@ -6,6 +6,7 @@ import type { WhatsAppAutopostProgress } from '@/components/views/platforms/auto
 import { useLiveSynced } from '@/components/views/platforms/use-live-synced';
 import type { AutopostPace, AutopostPlatformStatus } from '@/lib/live-channel';
 import { secondsPerChat as sharedSecondsPerChat } from '@/lib/autopost-estimate.mjs';
+import { kyivClock } from '@/components/views/shared/kyiv-time';
 
 /** Відправок на годину; 0 — без пауз (лише Viber і WhatsApp: у Telegram найвищий темп 30 на годину). */
 export type PerHour = 0 | 5 | 10 | 20 | 30;
@@ -54,7 +55,7 @@ export function PaceSegment({ platform, value, onChange }: { platform: PacePlatf
   );
 }
 
-const clock = (ms: number) => new Date(ms).toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' });
+const clock = (ms: number) => kyivClock(ms);
 
 /** Секундний годинник лише поки партія йде; 0 — ще не стартував (час під час рендеру не читаємо). */
 function useClock(enabled: boolean): number {

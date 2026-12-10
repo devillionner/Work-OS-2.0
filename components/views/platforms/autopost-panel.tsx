@@ -23,6 +23,7 @@ import type { ThreadChoiceProfile } from '@/lib/telegram-autopost';
 import type { PoolPreview, PoolSummary } from '@/components/views/platforms/pool-types';
 import { PoolTextLine } from '@/components/views/platforms/pool-text-line';
 import { LibraryAdsPicker, type LibraryAdsPlan, type LibraryAdView } from '@/components/views/platforms/library-ads';
+import { kyivClock } from '@/components/views/shared/kyiv-time';
 
 /** План запуску з сервера: скільки чатів справді піде в партію й чому решта черги «Для публікації» не йде. */
 export type AutopostPlan = {
@@ -285,7 +286,7 @@ export function AutopostPanel({ platform, title, description, plan, onLoadPlan, 
   // Партія іде (є задачі в черзі чи в роботі): заголовок показує її, а не «Готово до публікації: 0 чатів».
   const batchLive = progress?.batch && progress.batch.total > 0 && progress.batch.remaining > 0 ? progress.batch : null;
   const transient = readiness.text.startsWith('Перевіряю');
-  const checkedClock = health?.checkedAt ? new Date(health.checkedAt).toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) : '';
+  const checkedClock = health?.checkedAt ? kyivClock(health.checkedAt) : '';
   // Runner вимкнений — головне: застарілий рядок здоров'я («перевіряю…», «пауза: …») його не перекриває.
   const runnerOff = runnerBlocked && readiness.tone === 'hot' && readiness.text.startsWith('Runner вимкнений');
   const env: AutopostReadiness = runnerOff ? readiness

@@ -628,7 +628,7 @@ function archiveItem(candidate:LocalDiscoveryPreview){
 
 function formatActivityTime(value:number|null){
   if(!value)return '—';
-  return new Intl.DateTimeFormat('uk-UA',{hour:'2-digit',minute:'2-digit'}).format(new Date(value));
+  return new Intl.DateTimeFormat('uk-UA',{hour:'2-digit',minute:'2-digit',timeZone:'Europe/Kyiv'}).format(new Date(value));
 }
 function isLocalPreview(candidate:DiscoveryCandidate):candidate is LocalDiscoveryPreview{
   return (candidate as Partial<LocalDiscoveryPreview>).localOnly===true;

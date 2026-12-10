@@ -129,7 +129,7 @@ export function RestorePanel({ open, onOpenChange }: { open: boolean; onOpenChan
             <section className="flex flex-col gap-1 rounded-inner border border-line bg-sunken p-4">
               <p className="m-0 text-xs font-medium text-ink-2">У безпечній зоні</p>
               <p className="m-0 truncate text-sm font-medium">{staged.filename}</p>
-              <p className="m-0 text-xs text-ink-2"><span className="font-mono">{formatBytes(staged.byteSize)}</span> · {new Date(staged.createdAt * 1000).toLocaleString('uk-UA')}</p>
+              <p className="m-0 text-xs text-ink-2"><span className="font-mono">{formatBytes(staged.byteSize)}</span> · {new Date(staged.createdAt * 1000).toLocaleString('uk-UA', { timeZone: 'Europe/Kyiv' })}</p>
               <p className="m-0 text-xs text-ink-2">{completed ? 'Відсутні записи з цієї копії вже відновлено.' : 'Перевірений файл збережено окремо від робочих даних.'}</p>
             </section>
           ) : null}

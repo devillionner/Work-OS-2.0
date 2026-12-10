@@ -7,6 +7,7 @@ import { ConfirmDialog } from '@/components/ui/dialog';
 import { useToast } from '@/components/ui/toast';
 import { getLatestTransfer, subscribeLiveMessages, subscribeLiveStatus, type LiveStatus, type RunnerTransfer } from '@/lib/live-channel';
 import { Row } from './ui';
+import { kyivWhen } from '@/components/views/shared/kyiv-time';
 
 type Backup = { id: string; createdAt: number; sizeBytes: number; version: string; host: string };
 const CHECK_COMMAND = '~/.local/share/work-os/runner/scripts/install-runner.sh --check';
@@ -20,11 +21,7 @@ function formatBytes(bytes: number): string {
   if (bytes < 1024 ** 3) return `${Math.round(bytes / 1024 / 1024)} МБ`;
   return `${(bytes / 1024 ** 3).toFixed(1).replace('.', ',')} ГБ`;
 }
-function formatWhen(seconds: number): string {
-  const date = new Date(seconds * 1000);
-  const two = (value: number) => String(value).padStart(2, '0');
-  return `${two(date.getDate())}.${two(date.getMonth() + 1)} о ${two(date.getHours())}:${two(date.getMinutes())}`;
-}
+const formatWhen = (seconds: number): string => kyivWhen(seconds);
 function formatLeft(ms: number): string {
   const total = Math.max(0, Math.ceil(ms / 1000));
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;

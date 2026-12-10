@@ -9,7 +9,7 @@ import { EXECUTOR_DEVICE_STORAGE_KEY, EXECUTOR_TOKEN_STORAGE_KEY, storeExecutorT
 import { humanError } from '@/components/ui/human-error';
 
 type Device = { id: string; name: string; createdAt: number; lastSeenAt: number | null };
-const formatTime = (value: number) => new Intl.DateTimeFormat('uk-UA', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(value * 1000));
+const formatTime = (value: number) => new Intl.DateTimeFormat('uk-UA', { timeZone: 'Europe/Kyiv', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(value * 1000));
 
 /** Підключення runner до авторизованого WhatsApp Web (executor): credential лишається лише в цьому браузері. */
 export function ExecutorCard() {

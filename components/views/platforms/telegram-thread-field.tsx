@@ -7,16 +7,13 @@ import { Select } from '@/components/ui/select';
 import { createActionGate } from '@/lib/action-gate';
 import { humanError } from '@/components/ui/human-error';
 import { subscribeLiveMessages, subscribeLiveStatus, type LiveStatus } from '@/lib/live-channel';
+import { kyivWhen } from '@/components/views/shared/kyiv-time';
 
 type ThreadView = { forum: boolean | null; thread: { id: string; title: string } | null; topics: Array<{ id: string; title: string; closed: boolean }>; scannedAt?: number | null; /** Перевірка гілок цього чату вже стоїть у черзі чи виконується. */ scanJobId?: string };
 /** Скільки чекаємо на прохід, поки результат не прийшов live-каналом (runner міг зникнути посеред перевірки). */
 const SCAN_WAIT_MS = 120_000;
 
-function when(seconds: number): string {
-  const date = new Date(seconds * 1000);
-  const two = (value: number) => String(value).padStart(2, '0');
-  return `${two(date.getDate())}.${two(date.getMonth() + 1)} о ${two(date.getHours())}:${two(date.getMinutes())}`;
-}
+const when = (seconds: number): string => kyivWhen(seconds);
 
 /**
  * Гілка форуму, куди автопост публікує в цьому чаті Telegram (зберігається в чаті; вибір діє одразу, без «Зберегти профіль»).

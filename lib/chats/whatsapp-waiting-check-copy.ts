@@ -59,9 +59,10 @@ export function waitingCheckRunnerState(view: WaitingCheckView, nowSeconds: numb
   if (view.runnerSeenAt === null) return { online: false, label: 'Runner ще не підключався' };
   if (nowSeconds - view.runnerSeenAt <= RUNNER_ONLINE_SECONDS) return { online: true, label: 'Runner підключено' };
   const seen = new Date(view.runnerSeenAt * 1000);
-  const time = seen.toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' });
-  const sameDay = new Date(nowSeconds * 1000).toDateString() === seen.toDateString();
-  return { online: false, label: `Runner не працює · востаннє ${sameDay ? time : `${seen.toLocaleDateString('uk-UA', { day: '2-digit', month: '2-digit' })}, ${time}`}` };
+  const time = seen.toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Kyiv' });
+  const kyivDay = (date: Date) => date.toLocaleDateString('en-CA', { timeZone: 'Europe/Kyiv' });
+  const sameDay = kyivDay(new Date(nowSeconds * 1000)) === kyivDay(seen);
+  return { online: false, label: `Runner не працює · востаннє ${sameDay ? time : `${seen.toLocaleDateString('uk-UA', { day: '2-digit', month: '2-digit', timeZone: 'Europe/Kyiv' })}, ${time}`}` };
 }
 
 export function waitingCheckDone(view: WaitingCheckView) {
