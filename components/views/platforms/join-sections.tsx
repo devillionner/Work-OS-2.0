@@ -41,11 +41,11 @@ type Props = {
 
 const formatDuration = (seconds: number) => `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
 
-/** Один рядок над чергою: «Приєднано 3 із 5», коли пора — «Почати 10 хв»; під час перерви — її таймер. */
+/** Один рядок під заголовком черги: «Приєднано 3 із 5», коли пора — «Почати 10 хв»; під час перерви — її таймер. */
 function JoinPace({ account, breakSeconds, busy, onStartBreak }: { account: TelegramAccount; breakSeconds: number; busy: boolean; onStartBreak?: (accountId: string, minutes: number) => void }) {
   const due = account.joinStreak >= account.joinBatchSize;
   return (
-    <div className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1 text-sm text-ink-2" aria-live="polite">
+    <div className="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-1 text-sm text-ink-2" aria-live="polite">
       {breakSeconds ? (
         <span>Перерва <span className="font-mono tabular-nums text-ink">{formatDuration(breakSeconds)}</span></span>
       ) : (
@@ -102,7 +102,6 @@ export function JoinSections({ candidates, pool, counts, poolTotal, searching, r
   return (
     <div className="flex flex-col gap-5">
       <section aria-labelledby="join-queue-title" className="flex flex-col gap-2">
-        {account ? <JoinPace account={account} breakSeconds={breakSeconds} busy={busy} onStartBreak={onStartBreak} /> : null}
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
           <div className="flex items-baseline gap-2">
             <h3 id="join-queue-title" className="m-0 text-[15px] font-medium">Черга приєднання</h3>
@@ -115,6 +114,7 @@ export function JoinSections({ candidates, pool, counts, poolTotal, searching, r
             </div>
           ) : null}
         </div>
+        {account ? <JoinPace account={account} breakSeconds={breakSeconds} busy={busy} onStartBreak={onStartBreak} /> : null}
         {candidates.length ? (
           <>
             {rest.length && !searching ? <h4 className="m-0 px-1 pt-1 text-xs font-normal text-ink-2">Наступні <span className="font-mono tabular-nums text-ink">{top.length}</span></h4> : null}
