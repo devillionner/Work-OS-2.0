@@ -4,6 +4,7 @@ import { Archive, Check, Clock3, Copy, Ellipsis, ExternalLink, History, ListMinu
 import { useRef, useState } from 'react';
 import { gsap, matchMotion } from '@/components/motion/gsap';
 import { ARCHIVE_REASONS } from '@/components/views/platforms/archive-reason-dialog';
+import { captureTriage } from '@/components/views/platforms/triage-flip';
 import { Button } from '@/components/ui/button';
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from '@/components/ui/menu';
 import { useToast } from '@/components/ui/toast';
@@ -123,19 +124,25 @@ export function ChatRow({ chat, queue, section, clock, busy, lastOpened, account
         </Menu>
   );
 
-  // Рядок іде з розбору: коротке зникнення (opacity + зсув праворуч), поки запит іде; при помилці список поверне рядок як був.
+  // Рядок іде з розбору: коротке зникнення (opacity + зсув праворуч), далі він одразу прибирається зі списку,
+  // а решта під'їжджає (triage-flip). Запит іде у фоні; при помилці рядок повертається.
   const leave = (then: () => void) => {
     const node = rowRef.current;
-    if (node) {
-      const mm = matchMotion((reduced) => { gsap.to(node, reduced ? { opacity: 0.4, duration: 0.12, ease: 'none' } : { opacity: 0, x: 16, duration: 0.2, ease: 'power3.out' }); });
-      window.setTimeout(() => { mm.revert(); }, 4000);
-    }
-    then();
+    let done = false;
+    const finish = () => { if (done) return; done = true; captureTriage(node); then(); };
+    if (!node) { finish(); return; }
+    // Запасний таймер: у фоновій вкладці кадри не йдуть, а дія не має зависати.
+    const fallback = window.setTimeout(finish, 200);
+    matchMotion((reduced) => {
+      gsap.to(node, reduced
+        ? { opacity: 0, duration: 0.08, ease: 'none', onComplete: () => { window.clearTimeout(fallback); finish(); } }
+        : { opacity: 0, x: 16, duration: 0.14, ease: 'power3.out', onComplete: () => { window.clearTimeout(fallback); finish(); } });
+    });
   };
 
   if (triage) {
     return (
-      <li ref={rowRef} className="flex items-center gap-1 py-1 pl-1">
+      <li ref={rowRef} data-triage-row data-flip-id={chat.id} className="flex items-center gap-1 py-1 pl-1">
         <div className="min-w-0 flex-1 py-1">
           <button type="button" className="block max-w-full truncate text-left text-sm underline-offset-4 hover:underline" title={`${chat.name} — відкрити чат`} onClick={() => onOpen(chat)}>{chat.name}</button>
           <p className="m-0 truncate font-mono text-[11px] text-ink-3" title={chat.link}>{compactChatLink(chat.link)}{signals.map((signal) => <span key={signal.key} className="font-sans text-ink-2"> · {signal.text.toLowerCase()}</span>)}</p>

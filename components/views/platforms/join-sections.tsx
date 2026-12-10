@@ -1,6 +1,7 @@
 'use client';
 
-import { useId, useRef, useState, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { playTriage } from '@/components/views/platforms/triage-flip';
 import { ChevronDown, Copy } from 'lucide-react';
 import { gsap, matchMotion, useGSAP } from '@/components/motion/gsap';
 import { Button } from '@/components/ui/button';
@@ -69,6 +70,10 @@ export function JoinSections({ candidates, pool, counts, poolTotal, searching, r
   const rest = candidates.slice(TOP);
   // Під час пошуку решта черги розгорнута сама: знайдений чат не має ховатися під згорткою.
   const restShown = open || searching;
+  const newRef = useRef<HTMLElement>(null);
+  const poolKey = pool.map((chat) => chat.id).join('|');
+  // Після розбору чату решта рядків під'їжджає на місце прибраного.
+  useLayoutEffect(() => { playTriage(newRef.current); }, [poolKey]);
   const position = new Map(rest.map((chat, index) => [chat.id, TOP + index + 1]));
 
   // Розгортання за кнопкою: короткий fade зі зсувом (transform/opacity), без руху для prefers-reduced-motion.
@@ -142,7 +147,7 @@ export function JoinSections({ candidates, pool, counts, poolTotal, searching, r
         )}
       </section>
 
-      <section aria-labelledby="join-new-title" className="flex flex-col gap-2">
+      <section ref={newRef} aria-labelledby="join-new-title" className="flex flex-col gap-2">
         <div className="flex items-baseline gap-2">
           <h3 id="join-new-title" className="m-0 text-[15px] font-medium">Нові чати</h3>
           <span className="font-mono text-xs text-ink-2">{searching ? `${poolTotal} з ${counts.pool}` : counts.pool}</span>
