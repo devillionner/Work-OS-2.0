@@ -1,4 +1,4 @@
-export const APP_VERSION = '3.24.48';
+export const APP_VERSION = '3.24.49';
 export const APP_RELEASE_DATE = '2026-12-10';
 
 // User-facing copy only. Keep each note short and plain; technical details belong in docs and commits.
@@ -11,5 +11,5 @@ export const APP_CHANGES = [
   'Оновлення runner видно: у меню трея рядок «Чекає оновлення до …», після оновлення — сповіщення Windows і на телефон «Runner оновлено».',
   'У меню трея «Перевірити оновлення»: runner одразу дивиться, чи є нова версія, і показує, коли перевіряв востаннє.',
   'Виправлено трей Windows 3.24.46: він не запускався після оновлення.',
-  'Viber: пробна відправка в «My Notes» більше не падає через банер «New update is ready!» у Viber, а після збою наступна перевірка через 2 хв, а не через 10.',
+  'Viber: пробна відправка в «My Notes» більше не падає через банер «New update is ready!» і кнопки Viber («Viber Out», «ChatGPT») над переглядом фото, а після збою наступна перевірка через 2 хв, а не через 10.',
 ] as const;

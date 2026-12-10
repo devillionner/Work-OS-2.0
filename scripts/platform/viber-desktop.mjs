@@ -591,6 +591,13 @@ async function writeImage(media) {
   return { dir, file };
 }
 
+const VIBER_CHROME = /viber\s*out|chat\s*gpt?|new\s+update(\s+is\s+ready)?|is\s+ready|need\s+a\s+reminder\??|right-click\s+any\s+note.*$/giu;
+/** Рядок OCR без кнопок і банерів Viber; лишається порожній, якщо в ньому немає жодного слова з 3+ літер. */
+function stripViberChrome(line) {
+  const rest = String(line || '').replace(VIBER_CHROME, ' ').replace(/\s+/g, ' ').trim();
+  return /\p{L}{3,}/u.test(rest) ? rest : '';
+}
+
 /** Перегляд фото: назва отримувача видна на екрані (UIA її не віддає). Читається — звіряємо; не читається — покладаємось на перевірку шапки до вибору файла. */
 async function verifyPreviewTarget(name) {
   const g = await uia('geometry');
@@ -601,7 +608,12 @@ async function verifyPreviewTarget(name) {
   const left = g.stack && g.stack.x > w.clientX ? g.stack.x : w.clientX;
   const strip = { x: left, y: w.clientY, w: Math.min(900, w.clientX + w.clientW - left), h: 110 };
   const out = await ocrRects(rectArg(strip), 3);
-  const texts = out.ok ? out.results?.[0]?.texts || [] : [];
+  // Кнопки самого Viber у смузі («Viber Out», «ChatGPT», «×» перегляду, банер «New update is ready!») — не назва отримувача. Перегляд фото
+  // закриває шапку, і 2026-12-10 у смузі лишались лише вони («Viber Out 5) ChatGPT X»): це «не прочитано», а не «інша назва».
+  const texts = (out.ok ? out.results?.[0]?.texts || [] : []).map((t) => {
+    const lines = (t.lines || String(t.text || '').split('\n')).map(stripViberChrome).filter(Boolean);
+    return { ...t, lines, text: lines.join('\n') };
+  });
   const match = bestOcrMatch(name, texts, { lines: 1 });
   // Прочитано впевнено інше ім'я — це не наш чат: закриваємо перегляд без відправки. Нечитабельно — довіряємо шапці, перевіреній секунди тому.
   const words = wordCoverMatch(name, texts);
