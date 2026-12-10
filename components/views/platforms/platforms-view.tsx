@@ -260,6 +260,7 @@ export default function PlatformsView() {
   // Розбір «Нових чатів»: рядок зникає одразу, запити йдуть у фоні по черзі (дії сторінки виконуються по одній),
   // кнопки інших рядків не блокуються. Після відповіді список уже перечитано; при помилці рядок повертається.
   const [triaged, setTriaged] = useState<ReadonlySet<string>>(() => new Set());
+  const [customArchive, setCustomArchive] = useState<Chat | null>(null);
   const triageChain = useRef<Promise<unknown>>(Promise.resolve());
   const triage = (chat: Chat, run: () => Promise<{ ok: boolean; error?: string }>) => {
     setTriaged((current) => new Set(current).add(chat.id));
@@ -296,6 +297,7 @@ export default function PlatformsView() {
       manual={extra?.manual}
       compact={extra?.compact}
       triage={extra?.triage}
+      onArchiveCustom={setCustomArchive}
       onArchiveReason={(target, reason) => (extra?.triage ? triage(target, () => archiveWithReason(target, reason)) : void archiveWithReason(target, reason))}
     />
   );
@@ -423,7 +425,8 @@ export default function PlatformsView() {
         onCancel={() => setDeleteListId(null)}
         onConfirm={() => { const id = deleteListId; setDeleteListId(null); if (id) void p.selected.remove(id).then((error) => { if (error) toast.push({ message: error, tone: 'hot' }); else toast.push({ message: 'Список видалено.' }); }); }}
       />
-      <ArchiveReasonDialog open={p.archiveChat !== null} chatName={p.archiveChat?.name ?? null} joinFailed={p.archiveChat?.status === 'to_join'} busy={p.busy !== null} error={p.error} onCancel={() => p.setArchiveChat(null)} onConfirm={(reason) => { const chat = p.archiveChat; if (!chat) return; p.setArchiveChat(null); void archiveWithReason(chat, reason); }} />
+      <ArchiveReasonDialog open={customArchive !== null} customOnly chatName={customArchive?.name ?? null} onCancel={() => setCustomArchive(null)} onConfirm={(reason) => { const chat = customArchive; if (!chat) return; setCustomArchive(null); triage(chat, () => archiveWithReason(chat, reason)); }} />
+      <ArchiveReasonDialog open={p.archiveChat !== null} chatName={p.archiveChat?.name ?? null} joinFailed={p.archiveChat?.status === 'to_join' && p.archiveChat.telegramAccountId !== null} busy={p.busy !== null} error={p.error} onCancel={() => p.setArchiveChat(null)} onConfirm={(reason) => { const chat = p.archiveChat; if (!chat) return; p.setArchiveChat(null); void archiveWithReason(chat, reason); }} />
       <ConfirmDialog open={p.confirmation !== null} title={p.confirmation?.kind === 'assign' ? 'Перепризначити Telegram-акаунт?' : p.confirmation?.chat.platform === 'telegram' ? 'Повернути чат у чергу приєднання?' : 'Повернути чат до приєднання?'} description={p.confirmation?.kind === 'assign' ? `Чат перейде з «${p.confirmation.currentName}» на «${p.confirmation.nextName}». Членство в самому Telegram потрібно змінити вручну.` : p.confirmation?.chat.platform === 'telegram' ? `Чат повернеться в чергу приєднання${p.confirmation.chat.inSchedule ? ' і зникне зі слота розкладу — слот лишиться вільним' : ''}. Історія чату не видаляється.` : 'Чат повернеться в чергу «Для приєднання». Історія чату не видаляється.'} confirmLabel={p.confirmation?.kind === 'assign' ? 'Перепризначити' : 'Повернути'} busy={p.busy !== null} onCancel={() => p.setConfirmation(null)} onConfirm={p.confirmPlatformAction} />
       <ConfirmDialog
         open={p.dupCollision !== null}

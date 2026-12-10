@@ -56,13 +56,15 @@ export type ChatRowProps = {
   triage?: boolean;
   /** Архівація з уже вибраною причиною (меню рядка розбору), з тими самими 8 с на «Скасувати». */
   onArchiveReason?: (chat: Chat, reason: string) => void;
+  /** «Інша причина…» з меню розбору: вікно лише з полем власної причини. */
+  onArchiveCustom?: (chat: Chat) => void;
 };
 
 /** Порядок причин у меню розбору: найчастіша для нових чатів — нецільовий. */
 const TRIAGE_REASONS = ['Чат не цільовий', ...ARCHIVE_REASONS.filter((reason) => reason !== 'Чат не цільовий')];
 
 /** Рядок чату: ім'я, сигнали стану, головна дія черги й меню решти дій. Без blur, із content-visibility для довгих списків. */
-export function ChatRow({ chat, queue, section, clock, busy, lastOpened, accounts, whatsappAutopostReady, onAct, onShortlist, onUnshortlist, onPublish, onProfile, onHistory, onArchive, onOpen, onReturn, onDelete, onAssign, onAutopost, note, manual, compact, triage, onArchiveReason }: ChatRowProps) {
+export function ChatRow({ chat, queue, section, clock, busy, lastOpened, accounts, whatsappAutopostReady, onAct, onShortlist, onUnshortlist, onPublish, onProfile, onHistory, onArchive, onOpen, onReturn, onDelete, onAssign, onAutopost, note, manual, compact, triage, onArchiveReason, onArchiveCustom }: ChatRowProps) {
   const toast = useToast();
   const [copied, setCopied] = useState(false);
   const rowRef = useRef<HTMLLIElement>(null);
@@ -154,7 +156,7 @@ export function ChatRow({ chat, queue, section, clock, busy, lastOpened, account
             <MenuLabel>Причина архіву</MenuLabel>
             {TRIAGE_REASONS.map((reason) => <MenuItem key={reason} onClick={() => leave(() => (onArchiveReason ? onArchiveReason(chat, reason) : onArchive(chat)))}>{reason}</MenuItem>)}
             <MenuSeparator />
-            <MenuItem onClick={() => onArchive(chat)}>Інша причина…</MenuItem>
+            <MenuItem onClick={() => (onArchiveCustom ? onArchiveCustom(chat) : onArchive(chat))}>Інша причина…</MenuItem>
             <MenuItem onClick={() => void copy()}><Copy aria-hidden="true" strokeWidth={1.5} />{copied ? 'Скопійовано' : 'Копіювати посилання'}</MenuItem>
             <MenuItem onClick={() => onHistory(chat)}><History aria-hidden="true" strokeWidth={1.5} />Історія чату</MenuItem>
           </MenuContent>
