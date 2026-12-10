@@ -338,7 +338,21 @@ function Get-RunnerBrowser {
     if (-not $info -or -not $info.pid) { return $null }
     $browserPid = [int]$info.pid
     if ((Test-ProcessAlive $browserPid 'msedge') -or (Test-ProcessAlive $browserPid 'chrome')) { return $info }
-    return $null
+    # Записаного процесу вже немає, але браузер може жити далі: Edge після власного оновлення перезапускається з новим pid.
+    # Тоді шукаємо головний процес браузера з профілем runner і запам'ятовуємо його pid.
+    if (-not (Test-PortOpen $CdpPort)) { return $null }
+    try {
+        $profileArg = '--user-data-dir=' + [string]$info.profile
+        $main = Get-CimInstance Win32_Process -Filter "Name='msedge.exe' OR Name='chrome.exe'" -ErrorAction Stop |
+            Where-Object { $_.CommandLine -and $_.CommandLine.Contains($profileArg) -and -not $_.CommandLine.Contains('--type=') } |
+            Select-Object -First 1
+        if ($main) {
+            $info.pid = [int]$main.ProcessId
+            [System.IO.File]::WriteAllText($BrowserFile, ($info | ConvertTo-Json -Compress), (New-Object System.Text.UTF8Encoding($false)))
+        }
+    } catch { }
+    # Порт runner відповідає: браузер є, навіть якщо його процес не знайшовся.
+    return $info
 }
 
 function Update-BrowserItem([string]$state) {
