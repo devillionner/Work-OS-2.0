@@ -5,7 +5,7 @@ import type { AutopostAttentionItem, AutopostDecision, DecideOptions } from '@/c
 import type { AutopostBatch } from '@/components/views/platforms/autopost-batch';
 import { useSharedSource } from '@/components/views/platforms/library-ads';
 import { usePoolPreview } from '@/components/views/platforms/use-pool-preview';
-import { PaceLine, PaceSegment, secondsPerChat, usePerHour } from '@/components/views/platforms/pace-control';
+import { LivePaceSegment, PaceLine, PaceSegment, secondsPerChat, usePerHour } from '@/components/views/platforms/pace-control';
 import type { AutopostPace, AutopostPlatformStatus } from '@/lib/live-channel';
 
 export type WhatsAppAutopostImage = { fileName: string; contentType: string; sizeBytes: number; sha256: string; updatedAt: number };
@@ -52,7 +52,7 @@ export function AutopostCard({ material, status, pace, busy, plan, onLoadPlan, r
       onLoadPlan={onLoadPlan}
       secondsPerChat={secondsPerChat('whatsapp', perHour)}
       startNote={perHour > 0 ? `${perHour} на годину, з підтвердженням` : undefined}
-      paceSlot={<PaceLine pace={pace} progress={progress} running={progress?.running === true} status={status} noun="відправка" />}
+      paceSlot={<><PaceLine pace={pace} progress={progress} running={progress?.running === true} status={status} noun="відправка" /><LivePaceSegment platform="whatsapp" value={perHour} onChange={setPerHour} running={progress?.running === true} /></>}
       startSlot={<PaceSegment platform="whatsapp" value={perHour} onChange={setPerHour} />}
       readiness={readiness}
       settingsTitle="Як підготувати автопост WhatsApp"

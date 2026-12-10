@@ -55,6 +55,23 @@ export function PaceSegment({ platform, value, onChange }: { platform: PacePlatf
   );
 }
 
+/**
+ * Темп під час партії: той самий перемикач, але вибір одразу йде в диспетчер (DO переставляє час наступної відправки).
+ * Раніше темп передавався лише при старті партії, і змінити 10 на годину посеред партії було нічим.
+ */
+export function LivePaceSegment({ platform, value, onChange, running }: { platform: PacePlatform; value: PerHour; onChange: (value: PerHour) => void; running: boolean }) {
+  if (!running) return null;
+  const apply = (next: PerHour) => {
+    onChange(next);
+    void fetch('/api/messenger-automation', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'autopost-pace', platform, perHour: next }) }).catch(() => {});
+  };
+  return (
+    <div className="grid items-center gap-x-3 gap-y-1 sm:grid-cols-[auto_1fr]">
+      <PaceSegment platform={platform} value={value} onChange={apply} />
+    </div>
+  );
+}
+
 const clock = (ms: number) => kyivClock(ms);
 
 /** Секундний годинник лише поки партія йде; 0 — ще не стартував (час під час рендеру не читаємо). */

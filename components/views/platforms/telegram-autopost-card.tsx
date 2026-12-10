@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useToast } from '@/components/ui/toast';
-import { PaceLine, PaceSegment, secondsPerChat, usePerHour } from '@/components/views/platforms/pace-control';
+import { LivePaceSegment, PaceLine, PaceSegment, secondsPerChat, usePerHour } from '@/components/views/platforms/pace-control';
 import { DuplicateRows } from '@/components/views/platforms/duplicate-frame';
 import { useDirectionDictionary } from '@/components/views/platforms/directions-field';
 import { ThreadChoiceRow } from '@/components/views/platforms/thread-choice-row';
@@ -239,7 +239,7 @@ export function TelegramAutopostCard({ accountId, accounts, onSelectAccount, run
       )}
       // Неприв’язаний акаунт блокує автопост, тож кнопка прив’язки стоїть одразу під вибором акаунта, а не внизу картки.
       headSlot={<><AccountChips accounts={accounts} accountId={accountId} busy={busy} onSelect={onSelectAccount} />{unbound ? <AccountBinding binding={binding} status={status} busy={busy} runnerOffline={runnerOffline} onBind={onBind} /> : null}</>}
-      paceSlot={<PaceLine pace={pace} progress={progress} running={running} status={status} noun="публікація" />}
+      paceSlot={<><PaceLine pace={pace} progress={progress} running={running} status={status} noun="публікація" /><LivePaceSegment platform="telegram" value={perHour} onChange={setPerHour} running={running} /></>}
       choicesSlot={<ThreadChoices choices={plan?.threadChoices ?? []} busy={busy} running={running} onChoose={onChooseThread} onScan={onScanThreads} onSkip={onSkipThread} onOpen={onOpenChat} />}
       startSlot={<PaceSegment platform="telegram" value={perHour} onChange={setPerHour} />}
       midSlot={(

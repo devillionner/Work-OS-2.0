@@ -236,6 +236,13 @@ export async function POST(request:Request):Promise<Response>{
       await wakeOwnerChannelAutopost(user.id,undefined,platform);
       return json({ok:true});
     }
+    // Темп посеред партії: DO одразу переставляє інтервал і час наступної відправки (без D1, лише будильник черги).
+    if(body.action==='autopost-pace'){
+      const platform=body.platform==='viber'||body.platform==='telegram'||body.platform==='whatsapp'?body.platform:null;
+      if(!platform)throw new MessengerAutomationError('Невідома платформа.');
+      await wakeOwnerChannelAutopost(user.id,{platform,perHour:cleanPerHour(body.perHour,platform!=='telegram')});
+      return json({ok:true});
+    }
     if(body.action==='viber-autopost-batch'){
       const batch=await createWhatsAppAutopostBatch(env.DB,user.id,{limit:body.limit,platform:'viber',exclude:body.exclude},now,businessDate(now));
       if(batch.created>0)await wakeOwnerChannelAutopost(user.id,{platform:'viber',perHour:cleanPerHour(body.perHour,true)});

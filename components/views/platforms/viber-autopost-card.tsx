@@ -7,7 +7,7 @@ import type { WhatsAppAutopostProgress } from '@/components/views/platforms/auto
 import { autopostReasonText } from '@/components/views/platforms/autopost-reasons';
 import { useSharedSource } from '@/components/views/platforms/library-ads';
 import { usePoolPreview } from '@/components/views/platforms/use-pool-preview';
-import { PaceLine, PaceSegment, secondsPerChat, usePerHour } from '@/components/views/platforms/pace-control';
+import { LivePaceSegment, PaceLine, PaceSegment, secondsPerChat, usePerHour } from '@/components/views/platforms/pace-control';
 import type { AutopostPace } from '@/lib/live-channel';
 
 /** Стан Viber на ПК оператора, який runner передає через live-канал (процес, доступність, вікно). */
@@ -71,7 +71,7 @@ export function ViberAutopostCard({ material, plan, onLoadPlan, progress, attent
       onLoadPlan={onLoadPlan}
       secondsPerChat={secondsPerChat('viber', perHour)}
       startNote={perHour > 0 ? `${perHour} на годину, з підтвердженням` : undefined}
-      paceSlot={<PaceLine pace={pace} progress={progress} running={progress?.running === true} status={null} noun="відправка" />}
+      paceSlot={<><PaceLine pace={pace} progress={progress} running={progress?.running === true} status={null} noun="відправка" /><LivePaceSegment platform="viber" value={perHour} onChange={setPerHour} running={progress?.running === true} /></>}
       startSlot={<PaceSegment platform="viber" value={perHour} onChange={setPerHour} />}
       readiness={readiness}
       settingsTitle="Налаштування Viber на ПК"

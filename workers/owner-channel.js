@@ -299,7 +299,11 @@ export class OwnerChannel {
       for (const [platform, value] of requested) {
         const perHour = Number(value);
         if (!Number.isInteger(perHour) || perHour < 0 || perHour > 60) continue;
-        state.autopostPace = { ...(state.autopostPace || {}), [platform]: { intervalSeconds: perHour ? Math.round(3600 / perHour) : 0, nextAt: state.autopostPace?.[platform]?.nextAt ?? 0 } };
+        // Темп змінили посеред партії: наступна відправка зсувається на різницю інтервалів (було 6 хв, стало 2 — на 4 хв раніше), а не чекає старий.
+        const previous = state.autopostPace?.[platform];
+        const intervalSeconds = perHour ? Math.round(3600 / perHour) : 0;
+        const nextAt = previous?.nextAt ? Math.max(0, previous.nextAt - ((previous.intervalSeconds ?? 0) - intervalSeconds) * 1000) : 0;
+        state.autopostPace = { ...(state.autopostPace || {}), [platform]: { intervalSeconds, nextAt } };
         this.broadcastPace(state, platform);
       }
       this.autopostTrace(state, 'wake: з браузера', false);
