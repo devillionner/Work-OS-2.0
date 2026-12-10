@@ -524,10 +524,15 @@ export class OwnerChannel {
       // ОС runner (windows/linux): «Налаштування → Runner на цьому ПК» показує інструкції для неї, а не для браузера, з якого дивляться.
       const os = message.os === 'windows' || message.os === 'linux' ? message.os : undefined;
       const state = await this.readState();
+      const previous = state.runnerVersion;
       state.runnerVersion = version;
       if (os) state.runnerOs = os;
       await this.writeState(state);
       this.broadcast('browser', { type: 'runner_status', connected: true, version, ...(os ? { os } : {}), updated: message.updated === true });
+      // Сповіщення на телефон (рішення власника 2026-12-10), лише коли версія справді змінилась; тиха година діє як для решти сповіщень.
+      if (message.updated === true && version && previous && previous !== version) {
+        await this.notifyOwner(state, { title: 'Runner оновлено', body: `Версія ${version} · було ${previous}`, url: '/?go=settings', tag: 'runner-updated' });
+      }
       return;
     }
 

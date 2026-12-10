@@ -132,8 +132,18 @@ function runnerVersion(){
   try{return /APP_VERSION\s*=\s*'([^']+)'/.exec(readFileSync(join(dirname(fileURLToPath(import.meta.url)),'..','lib','app-meta.ts'),'utf8'))?.[1]||'';}
   catch{return '';}
 }
+// Версія коду, що працює зараз (файли на диску можуть бути вже новіші, поки трей не перезапустив runner).
+const RUNNING_VERSION=runnerVersion();
 // --- Перенесення входів і самооновлення ---------------------------------------------------------------------------------------
 const rootDir=join(dirname(fileURLToPath(import.meta.url)),'..');
+// Що з оновленням (для трея): waiting — на сайті новіша версія, runner зайнятий; downloading; applied — файли замінено, трей перезапустить
+// runner між задачами; failed — повтор за 30 хв.
+let updateInfo=null;
+function setUpdateInfo(next){
+  if(JSON.stringify(next)===JSON.stringify(updateInfo))return;
+  updateInfo=next;
+  setStatus(lastStatus.state,lastStatus.detail);
+}
 let siteVersion='';
 let selfUpdating=false;
 let selfUpdateRetry=null;
@@ -152,22 +162,26 @@ function selfUpdatePending(){
 async function maybeSelfUpdate(){
   if(!siteVersion||selfUpdating||!readInstalledPackage(rootDir))return;
   const current=runnerVersion();
-  if(!current||current===siteVersion)return;
+  if(!current||current===siteVersion){if(updateInfo&&updateInfo.phase!=='applied')setUpdateInfo(null);return;}
   // Оновлюємо, щойно нічого не виконується саме зараз. Не чекаємо повного простою: партія, що стоїть на паузі (30.11: Viber без OCR,
   // 97 задач у черзі), тримала «активність» годинами, і runner не оновлювався, хоча виправлення паузи вже було на сайті. Файли міняються
   // атомарно, а трей перезапускає runner лише коли він не `working`; задачі черги DO поверне після перепідключення (`runner_state`).
   if(runnerBusyNow()){
+    setUpdateInfo({to:siteVersion,phase:'waiting'});
     if(!selfUpdateRetry)selfUpdateRetry=setTimeout(()=>{selfUpdateRetry=null;void maybeSelfUpdate();},20_000);
     return;
   }
   selfUpdating=true;
   try{
+    setUpdateInfo({to:siteVersion,phase:'downloading'});
     console.log(`Версія сайту ${siteVersion}, runner ${current}: завантажую оновлення.`);
     const next=await updateFromSite({baseUrl,rootDir,expectedVersion:siteVersion,log:(line)=>console.log(line)});
     selfUpdateApplied=true;
+    setUpdateInfo({to:next||siteVersion,phase:'applied'});
     console.log(`Runner оновлено до ${next}; іконка в треї перезапустить його, коли він не працюватиме.`);
   }catch(error){
     selfUpdateFailedAt=Date.now();
+    setUpdateInfo({to:siteVersion,phase:'failed'});
     console.warn(`Не вдалося оновити runner із сайту: ${error instanceof Error?error.message:String(error)}`);
     if(!selfUpdateRetry)selfUpdateRetry=setTimeout(()=>{selfUpdateRetry=null;void maybeSelfUpdate();},30*60_000);
   }finally{selfUpdating=false;}
@@ -328,14 +342,14 @@ function setStatus(state,detail){
   const awake=sleepInhibitor.active;
   const day=dayState.snapshot({active:!runnerIdle()});
   const healthLines=Object.fromEntries(['viber','telegram','whatsapp'].map((platform)=>[platform,health.publicState(platform).line]));
-  const key=`${state}|${detail}|${awake}|${JSON.stringify(day)}|${JSON.stringify(healthLines)}`;
+  const key=`${state}|${detail}|${awake}|${JSON.stringify(day)}|${JSON.stringify(healthLines)}|${JSON.stringify(updateInfo)}`;
   if(key===lastStatusKey)return;
   lastStatusKey=key;
   lastStatus.state=state;lastStatus.detail=detail;
   try{
     mkdirSync(dirname(statusFile),{recursive:true});
     // `awake`: runner тримає блокування сну (трей показує «Не даю заснути: іде автопост»).
-    writeFileSync(`${statusFile}.tmp`,JSON.stringify({state,detail,awake,day,health:healthLines,pid:process.pid,updatedAt:Date.now()}));
+    writeFileSync(`${statusFile}.tmp`,JSON.stringify({state,detail,awake,day,health:healthLines,version:RUNNING_VERSION,update:updateInfo,pid:process.pid,updatedAt:Date.now()}));
     renameSync(`${statusFile}.tmp`,statusFile);
   }catch{}
 }

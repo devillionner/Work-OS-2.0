@@ -29,6 +29,7 @@ $BrowserFile = Join-Path $StateDir 'browser.json'
 $LockFile = Join-Path $StateDir 'runner.lock'
 $HintFile = Join-Path $StateDir 'first-run-hint'
 $FailuresDir = Join-Path $StateDir 'failures'
+$SeenVersionFile = Join-Path $StateDir 'runner-version-seen'
 $RunnerEnv = Join-Path $ConfigDir 'runner.env'
 $Launcher = Join-Path $Root 'scripts\platform\windows-launch.mjs'
 $Standby = Join-Path $Root 'scripts\platform\runner-standby.mjs'
@@ -312,6 +313,8 @@ $failuresItem = Add-Item 'Нові збої' {
 $failuresItem.Visible = $false
 [void]$menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
 $stateItem = Add-Item 'Work OS runner' $null $false
+$updateItem = Add-Item '' $null $false
+$updateItem.Visible = $false
 $detailItem = Add-Item '' $null $false
 $awakeItem = Add-Item 'Не даю заснути: іде автопост' $null $false
 $awakeItem.Visible = $false
@@ -446,11 +449,15 @@ function Invoke-SelfReplace([string]$state) {
 $script:Day = $null
 $script:Health = $null
 $script:Awake = $false
+$script:RunningVersion = ''
+$script:Update = $null
 
 function Read-Status {
     $status = Read-Json $StatusFile
     if (-not $status) { $script:Day = $null; $script:Health = $null; $script:Awake = $false; return @('starting', 'Запускається…') }
     $script:Awake = [bool]$status.awake
+    $script:RunningVersion = if ($status.version) { [string]$status.version } else { '' }
+    $script:Update = $status.update
     $script:Day = $status.day
     $script:Health = $status.health
     $state = if ($status.state) { [string]$status.state } else { 'starting' }
@@ -483,6 +490,32 @@ function Update-Health {
         $line = ''
         if ($script:Health) { try { $line = [string]$script:Health.$id } catch { } }
         if ($line -match '^(Пауза|Середовище|Перевіряю)') { $healthItems[$id].Text = ("{0}: {1}" -f $platformNames[$id], $line); $healthItems[$id].Visible = $true } else { $healthItems[$id].Visible = $false }
+    }
+}
+
+function Update-UpdateInfo {
+    # Рядок «що з оновленням» і сповіщення Windows, коли runner запрацював на новій версії.
+    $info = $script:Update
+    if ($info -and $info.to -and (Test-RunnerRunning)) {
+        $to = [string]$info.to
+        $updateItem.Text = switch ([string]$info.phase) {
+            'waiting' { "Чекає оновлення до $to — після поточної задачі" }
+            'downloading' { "Завантажую оновлення $to…" }
+            'applied' { "Оновлення $to готове — перезапуск між задачами" }
+            'failed' { "Не вдалося оновити до $to — повтор за 30 хв" }
+            default { "Оновлення $to" }
+        }
+        $updateItem.Visible = $true
+    } else { $updateItem.Visible = $false }
+    $running = $script:RunningVersion
+    if (-not $running) { return }
+    $seen = ''
+    try { if (Test-Path -LiteralPath $SeenVersionFile) { $seen = (Get-Content -LiteralPath $SeenVersionFile -Raw).Trim() } } catch { }
+    if ($seen -eq $running) { return }
+    try { [System.IO.File]::WriteAllText($SeenVersionFile, $running) } catch { }
+    if ($seen) {
+        Write-TrayLog "Runner працює на версії $running (було $seen)"
+        try { $notify.ShowBalloonTip(10000, 'Work OS runner', "Runner оновлено до $running", [System.Windows.Forms.ToolTipIcon]::Info) } catch { }
     }
 }
 
@@ -523,7 +556,10 @@ function Update-Tray {
         Set-TrayText $tip
         # Версія runner (з пакета на диску) видна просто в меню: «Work OS runner 3.23.2 · Готовий».
         if (($now - $script:VersionReadAt).TotalSeconds -ge 30) { $script:AppVersion = Get-AppVersion; $script:VersionReadAt = $now }
-        $stateItem.Text = if ($script:AppVersion) { "Work OS runner $($script:AppVersion) · $title" } else { "Work OS runner: $title" }
+        Update-UpdateInfo
+        # Версія коду, що працює (з runner-status.json); файли на диску можуть бути вже новіші, поки runner не перезапущено.
+        $shown = if ($script:RunningVersion) { $script:RunningVersion } else { $script:AppVersion }
+        $stateItem.Text = if ($shown) { "Work OS runner $shown · $title" } else { "Work OS runner: $title" }
         $detailItem.Text = if ($detail.Length -gt 90) { $detail.Substring(0, 90) } else { $detail }
         $detailItem.Visible = [bool]$detail
         $awakeItem.Visible = ($script:Awake -and (Test-RunnerRunning))
