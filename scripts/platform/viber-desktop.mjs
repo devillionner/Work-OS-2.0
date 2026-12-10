@@ -605,8 +605,11 @@ async function verifyPreviewTarget(name) {
   if (!g.ok || !w) return;
   // Смуга лише над розмовою (від лівого краю стрічки), без лівої панелі: там Viber показує банер «New update is ready!», і 2026-12-10
   // OCR склеював його з рядком шапки («Ва моє is ready! … Viber Out ChatGP») — пробна відправка в «My Notes» падала target_unconfirmed.
-  const left = g.stack && g.stack.x > w.clientX ? g.stack.x : w.clientX;
-  const strip = { x: left, y: w.clientY, w: Math.min(900, w.clientX + w.clientW - left), h: 110 };
+  // 3.24.50: і без верхньої панелі кнопок («Viber Out», «ChatGPT»: OCR читав «chatcpT», чорний список її не ловив) та правої панелі
+  // ChatGPT — лише зона шапки розмови (верх стрічки, її ширина). Немає меж стрічки — як раніше, верх вікна.
+  const strip = g.stack && g.stack.w > 100
+    ? { x: g.stack.x, y: g.stack.y, w: g.stack.w, h: 90 }
+    : { x: w.clientX, y: w.clientY, w: Math.min(900, w.clientW), h: 110 };
   const out = await ocrRects(rectArg(strip), 3);
   // Кнопки самого Viber у смузі («Viber Out», «ChatGPT», «×» перегляду, банер «New update is ready!») — не назва отримувача. Перегляд фото
   // закриває шапку, і 2026-12-10 у смузі лишались лише вони («Viber Out 5) ChatGPT X»): це «не прочитано», а не «інша назва».
