@@ -49,6 +49,14 @@ export function collectRunnerFiles() {
 
 export function buildRunnerPackage(outDir = join(root, 'public', 'runner')) {
   const files = collectRunnerFiles();
+  // Windows PowerShell вважає типографські лапки й апостроф (‘ ’ ‚ ‛ “ ” „) лапками: «зв’язку» в рядку в одинарних лапках рве розбір,
+  // і весь скрипт не запускається (10.12: трей 3.24.46 після оновлення не стартував). Поза коментарями вони заборонені.
+  for (const rel of files.filter((name) => name.endsWith('.ps1'))) {
+    readFileSync(join(root, rel), 'utf8').split('\n').forEach((line, index) => {
+      const code = line.replace(/^\s*#.*/, '');
+      if (/[‘-„]/.test(code)) throw new Error(`${rel}:${index + 1}: типографська лапка чи апостроф у коді PowerShell — заміни на ʼ (U+02BC) або перефразуй`);
+    });
+  }
   const version = /APP_VERSION\s*=\s*'([^']+)'/.exec(readFileSync(join(root, 'lib/app-meta.ts'), 'utf8'))?.[1];
   if (!version) throw new Error('не знайшов APP_VERSION у lib/app-meta.ts');
   const stage = mkdtempSync(join(tmpdir(), 'wos-runner-pack-'));

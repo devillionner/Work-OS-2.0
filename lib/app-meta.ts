@@ -1,4 +1,4 @@
-export const APP_VERSION = '3.24.46';
+export const APP_VERSION = '3.24.47';
 export const APP_RELEASE_DATE = '2026-12-10';
 
 // User-facing copy only. Keep each note short and plain; technical details belong in docs and commits.
@@ -10,4 +10,5 @@ export const APP_CHANGES = [
   'Трей runner на Windows знову показує «Показати браузер runner», навіть коли Edge сам перезапустився після оновлення.',
   'Оновлення runner видно: у меню трея рядок «Чекає оновлення до …», після оновлення — сповіщення Windows і на телефон «Runner оновлено».',
   'У меню трея «Перевірити оновлення»: runner одразу дивиться, чи є нова версія, і показує, коли перевіряв востаннє.',
+  'Виправлено трей Windows 3.24.46: він не запускався після оновлення.',
 ] as const;

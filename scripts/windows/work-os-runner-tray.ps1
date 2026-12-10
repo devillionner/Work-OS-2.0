@@ -536,7 +536,7 @@ function Update-UpdateInfo {
             }
         } elseif (((Get-Date) - $script:ManualCheckAt).TotalSeconds -gt 40) {
             $script:ManualCheckAt = $null
-            try { $notify.ShowBalloonTip(6000, 'Work OS runner', 'Не вдалося перевірити оновлення: немає зв’язку із сайтом або runner не відповідає.', [System.Windows.Forms.ToolTipIcon]::Warning) } catch { }
+            try { $notify.ShowBalloonTip(6000, 'Work OS runner', 'Не вдалося перевірити оновлення: сайт не відповідає або runner зайнятий.', [System.Windows.Forms.ToolTipIcon]::Warning) } catch { }
         }
     }
     if (-not $script:ManualCheckAt) {
