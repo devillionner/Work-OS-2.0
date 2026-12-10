@@ -1,4 +1,4 @@
-import { businessDate } from '../business-time.ts';
+import { businessDate, businessDayStart } from '../business-time.ts';
 import { discoveryMembershipForTransition, discoveryMembershipStatement } from '../chat-discovery/workflow-link.ts';
 import { chatStateEvent, chatStateTokenSql, type ChatState } from './state.ts';
 
@@ -133,11 +133,11 @@ export async function transitionChat(db: D1Database, input: {
         telegram_account_id=excluded.telegram_account_id`)
       .bind(metricId,`chat-joined:${chat.id}:${businessDate(now)}`,eventId,userId));
     if (chat.platform === 'telegram') statements.push(db.prepare(`UPDATE telegram_accounts
-      SET join_streak=CASE WHEN break_until IS NOT NULL AND break_until<=?1 THEN 1 ELSE join_streak+1 END,
+      SET join_streak=CASE WHEN (break_until IS NOT NULL AND break_until<=?1) OR (break_until IS NULL AND updated_at<?6) THEN 1 ELSE join_streak+1 END,
         break_until=CASE WHEN break_until<=?1 THEN NULL ELSE break_until END,updated_at=?1
       WHERE id=?2 AND user_id=?3 AND EXISTS(SELECT 1 FROM activity_events e WHERE e.user_id=?3 AND e.cancelled_at IS NULL
         AND (e.id=?4 OR (e.source_key=?5 AND e.occurred_at=?1)))`)
-      .bind(now,accountId,userId,metricId,`chat-joined:${chat.id}:${businessDate(now)}`));
+      .bind(now,accountId,userId,metricId,`chat-joined:${chat.id}:${businessDate(now)}`,businessDayStart(businessDate(now))));
   }
   const results = await db.batch(statements);
   return results[0].meta.changes ? {ok:true} : {ok:false,error:'Чат або Telegram-акаунт уже змінено. Оновіть список.'};

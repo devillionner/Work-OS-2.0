@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:workers';
 import { getCurrentUser } from '@/lib/auth';
 import { readJsonObject, sameOrigin } from '@/lib/http-json';
+import { businessDate, businessDayStart } from '@/lib/business-time';
 
 const REQUEST_MAX_BYTES = 16 * 1024;
 
@@ -15,6 +16,8 @@ export async function GET():Promise<Response> {
   const now=unixNow();
   await ensureDefaultAccount(user.id,now);
   await env.DB.prepare(`UPDATE telegram_accounts SET join_streak=0,break_until=NULL,updated_at=?1 WHERE user_id=?2 AND break_until IS NOT NULL AND break_until<=?1`).bind(now,user.id).run();
+  // Серія «Приєднано N із M» — лише за сьогодні: учорашні приєднання без перерви не переходять у новий день (рядки акаунтів, без читання подій).
+  await env.DB.prepare(`UPDATE telegram_accounts SET join_streak=0 WHERE user_id=?1 AND join_streak>0 AND break_until IS NULL AND updated_at<?2`).bind(user.id,businessDayStart(businessDate(now))).run();
   const result=await env.DB.prepare(`SELECT id,account_number,name,is_enabled,is_selected,join_streak,join_batch_size,break_minutes,break_until FROM telegram_accounts WHERE user_id=?1 ORDER BY account_number`).bind(user.id).all<AccountRow>();
   return Response.json({accounts:result.results.map(publicAccount)});
 }
