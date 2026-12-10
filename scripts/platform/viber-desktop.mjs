@@ -596,7 +596,10 @@ async function verifyPreviewTarget(name) {
   const g = await uia('geometry');
   const w = g.window;
   if (!g.ok || !w) return;
-  const strip = { x: w.clientX, y: w.clientY, w: Math.min(900, w.clientW), h: 110 };
+  // Смуга лише над розмовою (від лівого краю стрічки), без лівої панелі: там Viber показує банер «New update is ready!», і 2026-12-10
+  // OCR склеював його з рядком шапки («Ва моє is ready! … Viber Out ChatGP») — пробна відправка в «My Notes» падала target_unconfirmed.
+  const left = g.stack && g.stack.x > w.clientX ? g.stack.x : w.clientX;
+  const strip = { x: left, y: w.clientY, w: Math.min(900, w.clientX + w.clientW - left), h: 110 };
   const out = await ocrRects(rectArg(strip), 3);
   const texts = out.ok ? out.results?.[0]?.texts || [] : [];
   const match = bestOcrMatch(name, texts, { lines: 1 });

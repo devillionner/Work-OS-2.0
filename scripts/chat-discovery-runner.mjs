@@ -1170,13 +1170,17 @@ async function healthGateNow(ws,job,platform){
   fingerprintCache.delete(platform);
   if(canary.code==='cancelled'){health.clearChecking(platform);publishHealth(platform);abandonCancelledAutopost(ws,job);return false;}
   if(canary.ok){
+    canaryFails.delete(platform);
     health.markOk(platform,fingerprint);
     publishHealth(platform);
     if(platform==='viber')reportViberStatus(ws,'ready');else reportAutopostStatus(platform,'ready');
     console.log(`Пробна відправка ${PLATFORM_NAMES[platform]} пройшла за ${Math.round(canary.ms/1000)} с.`);
     return true;
   }
-  const until=Date.now()+RECHECK_MS;
+  // Повторна проба: 2 хв після першого збою, 5 хв після другого поспіль, далі 10 хв (власник 2026-12-10: «10 хв чекати — довго»).
+  const fails=(canaryFails.get(platform)||0)+1;
+  canaryFails.set(platform,fails);
+  const until=Date.now()+(fails===1?2*60_000:fails===2?5*60_000:RECHECK_MS);
   const text=`${helpFor(canary.code,canary.detail)}. Партія не стартувала, чати не постраждали. Наступна перевірка о ${clockText(until)}`;
   console.warn(`Пробна відправка ${PLATFORM_NAMES[platform]} не пройшла: ${canary.code}${canary.detail?` (${canary.detail})`:''}`);
   health.markPaused(platform,{reason:canary.code,text,until});
@@ -1184,6 +1188,9 @@ async function healthGateNow(ws,job,platform){
   pauseForHealth(ws,job,platform,text,until);
   return false;
 }
+
+/** Скільки пробних відправок платформи поспіль не пройшли (для паузи до наступної проби). */
+const canaryFails=new Map();
 
 /** Результат реальної задачі для запобіжника. true — серія збоїв: задачу повернено в чергу, результат не віддається. */
 function guardSeries(message){
