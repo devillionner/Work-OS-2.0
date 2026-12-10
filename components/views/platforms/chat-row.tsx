@@ -158,7 +158,6 @@ export function ChatRow({ chat, queue, section, clock, busy, lastOpened, account
             <MenuSeparator />
             <MenuItem onClick={() => (onArchiveCustom ? onArchiveCustom(chat) : onArchive(chat))}>Інша причина…</MenuItem>
             <MenuItem onClick={() => void copy()}><Copy aria-hidden="true" strokeWidth={1.5} />{copied ? 'Скопійовано' : 'Копіювати посилання'}</MenuItem>
-            <MenuItem onClick={() => onHistory(chat)}><History aria-hidden="true" strokeWidth={1.5} />Історія чату</MenuItem>
           </MenuContent>
         </Menu>
         <Button variant="icon" size="md" className="border border-line-strong text-ink" aria-label={`У чергу: «${chat.name}»`} title="У чергу" disabled={busy} onClick={() => leave(() => onShortlist(chat))}><Plus aria-hidden="true" strokeWidth={1.5} /></Button>
