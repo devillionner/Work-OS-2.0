@@ -23,6 +23,8 @@ export function copyBlocks(lines: readonly string[]): string {
 }
 
 type Props = {
+  /** Поточна доба за Києвом: з новим днем партії знову повні (по 5). */
+  day: string;
   /** Черга вибраного акаунта (відібрані кнопкою «+»). */
   candidates: Chat[];
   /** Уже завантажені «Нові чати». */
@@ -80,7 +82,7 @@ function JoinPace({ account, breakSeconds, busy, onStartBreak }: { account: Tele
  * Telegram «Для приєднання» за Prototype Checker: угорі черга потенційного додавання вибраного акаунта (з неї приєднуються),
  * нижче всі нові чати партіями по 5 з кнопкою «+ У чергу». Копіювання черги: лише посилання або назви + посилання.
  */
-export function JoinSections({ candidates, pool, counts, poolTotal, searching, renderRow, onShowMore, account, breakSeconds = 0, busy = false, onStartBreak }: Props) {
+export function JoinSections({ day, candidates, pool, counts, poolTotal, searching, renderRow, onShowMore, account, breakSeconds = 0, busy = false, onStartBreak }: Props) {
   const toast = useToast();
   const [open, setOpen] = useState(false);
   const restId = useId();
@@ -119,8 +121,8 @@ export function JoinSections({ candidates, pool, counts, poolTotal, searching, r
 
   // Партії сталі: чат лишається в партії, куди потрапив при першому показі. Розібраний чат (у чергу чи в архів)
   // зменшує партію 5 → 4 → … → 0, а не підтягує чат із наступної; порожня партія зникає. Нові чати, що прийшли
-  // з перечитуванням чи «Показати ще», дозаповнюють лише останню неповну партію. Скидається при зміні акаунта чи пошуку.
-  const partyKey = `${account?.id ?? ''}|${searching ? 'q' : ''}`;
+  // з перечитуванням чи «Показати ще», дозаповнюють лише останню неповну партію. Скидається з новим днем (Київ), при зміні акаунта чи пошуку.
+  const partyKey = `${day}|${account?.id ?? ''}|${searching ? 'q' : ''}`;
   // Збережене з попередніх рендерів розподілення доповнюється під час рендеру (дозволений у React патерн «стан із попереднього рендеру»).
   const nextParties = assignParties(partyState, partyKey, pool);
   if (nextParties !== partyState) setPartyState(nextParties);

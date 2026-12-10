@@ -40,6 +40,7 @@ import { SelectedListPicker } from '@/components/views/platforms/selected-list-p
 import { usePlatforms, PLATFORMS, QUEUES, type Chat, openNativeChat } from '@/components/views/platforms/use-platforms';
 import { WaitingCheckCard } from '@/components/views/platforms/waiting-check-card';
 import { getLatestStep, requestRunnerCheck } from '@/lib/live-channel';
+import { businessDate } from '@/lib/business-time';
 import { AutopostStrip } from '@/components/views/platforms/autopost-strip';
 import { useColumnScroll } from '@/components/views/platforms/use-column-scroll';
 
@@ -348,7 +349,7 @@ export default function PlatformsView() {
       ) : !data && (p.loading || p.switchingList) ? (
         <div aria-busy="true" className="flex flex-col gap-2">{[0, 1, 2, 3].map((item) => <Ghost key={item} className="h-24 rounded-inner" />)}</div>
       ) : data && joinSplit ? (
-        <JoinSections candidates={data.candidates ?? []} pool={triaged.size ? data.chats.filter((chat) => !triaged.has(chat.id)) : data.chats} counts={data.sections ?? { queue: 0, pool: 0 }} poolTotal={Math.max(0, data.total - triaged.size)} searching={p.search.trim() !== ''} renderRow={renderRow} onShowMore={p.showMoreNewChats} account={p.activeAccount} breakSeconds={p.breakSeconds} busy={p.busy !== null} onStartBreak={(id, minutes) => void p.accountAction('start_break', id, { minutes })} />
+        <JoinSections day={businessDate(Math.floor(p.clock / 1000))} candidates={data.candidates ?? []} pool={triaged.size ? data.chats.filter((chat) => !triaged.has(chat.id)) : data.chats} counts={data.sections ?? { queue: 0, pool: 0 }} poolTotal={Math.max(0, data.total - triaged.size)} searching={p.search.trim() !== ''} renderRow={renderRow} onShowMore={p.showMoreNewChats} account={p.activeAccount} breakSeconds={p.breakSeconds} busy={p.busy !== null} onStartBreak={(id, minutes) => void p.accountAction('start_break', id, { minutes })} />
       ) : data?.chats.length ? (
         <>
           {queue === 'ready' ? <ReadyGroups chats={data.chats} clock={p.clock} plan={groupedPlan} complete={groupedComplete} renderRow={(chat, extra) => renderRow(chat, undefined, extra)} onOpenSection={groupedPlan ? (id) => { setZone('autopost'); choosePhoneSection('autopost'); setFocusSection({ id, key: Date.now() }); } : undefined} /> : (
