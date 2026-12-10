@@ -1,7 +1,8 @@
 'use client';
 
-import type { ReactNode } from 'react';
-import { Copy } from 'lucide-react';
+import { useId, useRef, useState, type ReactNode } from 'react';
+import { ChevronDown, Copy } from 'lucide-react';
+import { gsap, matchMotion, useGSAP } from '@/components/motion/gsap';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { useToast } from '@/components/ui/toast';
@@ -10,6 +11,8 @@ import { DuplicateRows } from '@/components/views/platforms/duplicate-frame';
 import type { TelegramAccount } from '@/components/views/platforms/telegram-accounts';
 
 const PARTY = 5;
+/** Скільки чатів черги видно повними картками: та сама п'ятірка, з якою працюють до перерви. Решта — компактними рядками під згорткою. */
+const TOP = 5;
 
 /** Блоки по 5 рядків через порожній рядок: так посилання зручно вставляти в Telegram партіями. */
 export function copyBlocks(lines: readonly string[]): string {
@@ -27,7 +30,7 @@ type Props = {
   /** Скільки «Нових чатів» усього (за пошуком, якщо він активний). */
   poolTotal: number;
   searching: boolean;
-  renderRow: (chat: Chat, section: 'queue' | 'pool', extra?: { note?: string }) => ReactNode;
+  renderRow: (chat: Chat, section: 'queue' | 'pool', extra?: { note?: string; compact?: number }) => ReactNode;
   onShowMore: () => void;
   /** Лічильник приєднань вибраного акаунта й перерва (ті самі дані, що в картці «Telegram-акаунти»). */
   account?: TelegramAccount;
@@ -59,6 +62,25 @@ function JoinPace({ account, breakSeconds, busy, onStartBreak }: { account: Tele
  */
 export function JoinSections({ candidates, pool, counts, poolTotal, searching, renderRow, onShowMore, account, breakSeconds = 0, busy = false, onStartBreak }: Props) {
   const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const restId = useId();
+  const restRef = useRef<HTMLDivElement>(null);
+  const top = candidates.slice(0, TOP);
+  const rest = candidates.slice(TOP);
+  // Під час пошуку решта черги розгорнута сама: знайдений чат не має ховатися під згорткою.
+  const restShown = open || searching;
+  const position = new Map(rest.map((chat, index) => [chat.id, TOP + index + 1]));
+
+  // Розгортання за кнопкою: короткий fade зі зсувом (transform/opacity), без руху для prefers-reduced-motion.
+  useGSAP(() => {
+    const node = restRef.current;
+    if (!open || !node) return;
+    const mm = matchMotion((reduced) => {
+      if (reduced) gsap.fromTo(node, { opacity: 0 }, { opacity: 1, duration: 0.12, ease: 'none', clearProps: 'opacity' });
+      else gsap.fromTo(node, { opacity: 0, y: -6 }, { opacity: 1, y: 0, duration: 0.24, ease: 'expo.out', clearProps: 'transform,opacity' });
+    });
+    return () => mm.revert();
+  }, { dependencies: [open] });
 
   const copyQueue = async (named: boolean) => {
     const lines = candidates.map((chat) => (named ? `${chat.name.trim()} — ${chat.link.trim()}` : chat.link.trim()));
@@ -94,7 +116,27 @@ export function JoinSections({ candidates, pool, counts, poolTotal, searching, r
           ) : null}
         </div>
         {candidates.length ? (
-          <ul className="m-0 flex list-none flex-col gap-2 p-0"><DuplicateRows items={candidates.map((chat) => ({ value: chat, id: chat.id, dup: chat.dup }))} renderItem={(chat, note) => renderRow(chat, 'queue', note ? { note } : undefined)} /></ul>
+          <>
+            {rest.length && !searching ? <h4 className="m-0 px-1 pt-1 text-xs font-normal text-ink-2">Наступні <span className="font-mono tabular-nums text-ink">{top.length}</span></h4> : null}
+            <ul className="m-0 flex list-none flex-col gap-2 p-0"><DuplicateRows items={top.map((chat) => ({ value: chat, id: chat.id, dup: chat.dup }))} renderItem={(chat, note) => renderRow(chat, 'queue', note ? { note } : undefined)} /></ul>
+            {rest.length ? (
+              <>
+                {!searching ? (
+                  <button type="button" aria-expanded={open} aria-controls={restId} onClick={() => setOpen((value) => !value)} className="group flex min-h-11 w-full items-center gap-2 rounded-inner border border-dashed border-line-strong px-4 text-left text-sm text-ink-2 transition-colors hover:text-ink">
+                    <span>Ще в черзі</span>
+                    <span className="font-mono tabular-nums text-ink">{rest.length}</span>
+                    <span className="ml-auto text-xs text-ink-3">{open ? 'згорнути' : 'розгорнути'}</span>
+                    <ChevronDown aria-hidden="true" strokeWidth={1.5} className={open ? 'size-4 shrink-0 rotate-180 transition-transform' : 'size-4 shrink-0 transition-transform'} />
+                  </button>
+                ) : null}
+                {restShown ? (
+                  <div ref={restRef} id={restId}>
+                    <ul className="m-0 flex list-none flex-col divide-y divide-line rounded-inner border border-line bg-sunken px-3 py-0.5"><DuplicateRows items={rest.map((chat) => ({ value: chat, id: chat.id, dup: chat.dup }))} renderItem={(chat, note) => renderRow(chat, 'queue', { note, compact: position.get(chat.id) })} /></ul>
+                  </div>
+                ) : null}
+              </>
+            ) : null}
+          </>
         ) : (
           <p className="m-0 rounded-inner border border-dashed border-line-strong px-4 py-4 text-sm text-ink-2">{searching ? 'У черзі нічого не знайдено.' : 'Черга порожня. Відберіть чати кнопкою + у списку нижче.'}</p>
         )}

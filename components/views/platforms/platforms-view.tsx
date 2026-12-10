@@ -280,6 +280,7 @@ export default function PlatformsView() {
       onAutopost={(target) => void p.toggleWhatsAppAutopost(target)}
       note={extra?.note}
       manual={extra?.manual}
+      compact={extra?.compact}
     />
   );
   const joinSplit = platform === 'telegram' && queue === 'to_join' && data?.candidates !== undefined;

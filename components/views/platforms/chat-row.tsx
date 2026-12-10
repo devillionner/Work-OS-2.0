@@ -47,10 +47,12 @@ export type ChatRowProps = {
   /** Пояснення групи («чому чат тут»); у групах, окрім «Готові», публікація вручну лишається, але не головна дія. */
   note?: string;
   manual?: boolean;
+  /** Компактний рядок черги приєднання (за межами п'ятірки): номер у черзі, назва, посилання й «⋯» з усіма діями. */
+  compact?: number;
 };
 
 /** Рядок чату: ім'я, сигнали стану, головна дія черги й меню решти дій. Без blur, із content-visibility для довгих списків. */
-export function ChatRow({ chat, queue, section, clock, busy, lastOpened, accounts, whatsappAutopostReady, onAct, onShortlist, onUnshortlist, onPublish, onProfile, onHistory, onArchive, onOpen, onReturn, onDelete, onAssign, onAutopost, note, manual }: ChatRowProps) {
+export function ChatRow({ chat, queue, section, clock, busy, lastOpened, accounts, whatsappAutopostReady, onAct, onShortlist, onUnshortlist, onPublish, onProfile, onHistory, onArchive, onOpen, onReturn, onDelete, onAssign, onAutopost, note, manual, compact }: ChatRowProps) {
   const toast = useToast();
   const [copied, setCopied] = useState(false);
   const snoozed = isSnoozed(chat, clock);
@@ -78,16 +80,17 @@ export function ChatRow({ chat, queue, section, clock, busy, lastOpened, account
     catch { toast.push({ message: 'Не вдалося скопіювати посилання.', tone: 'hot' }); }
   };
 
-  return (
-    <li className={cn('cv-auto flex flex-col gap-2 rounded-inner border px-4 py-3 transition-colors', chat.publishedToday ? 'border-line opacity-70' : 'border-line bg-sunken')}>
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <p className="m-0 truncate text-sm font-medium" title={chat.name}>{chat.name}</p>
-          <button type="button" className="-mb-2 -mt-5 max-w-full truncate pb-2 pt-5 text-left font-mono text-[11px] text-ink-2 underline-offset-4 hover:underline" title={chat.link} aria-label={`Відкрити чат: ${chat.link}`} onClick={() => onOpen(chat)}>{compactChatLink(chat.link)}</button>
-        </div>
+  const menu = (
         <Menu>
           <MenuTrigger render={<Button variant="icon" size="sm" aria-label={`Ще дії для «${chat.name}»`} disabled={busy} />}><Ellipsis aria-hidden="true" strokeWidth={1.5} /></MenuTrigger>
           <MenuContent align="end">
+            {compact !== undefined && queue === 'to_join' ? (
+              <>
+                <MenuItem onClick={() => onAct(chat, 'joined', {}, undo8('Чат приєднано. Можна скасувати протягом 8 секунд.', 'return_to_join'))}><Check aria-hidden="true" strokeWidth={1.5} />Приєднано</MenuItem>
+                <MenuItem onClick={() => onAct(chat, 'waiting', {}, undo8('Чат у черзі очікування. Можна скасувати протягом 8 секунд.', 'return_to_join'))}><Clock3 aria-hidden="true" strokeWidth={1.5} />В очікування</MenuItem>
+                <MenuSeparator />
+              </>
+            ) : null}
             {(queue === 'waiting' || queue === 'ready' || queue === 'profile_review' || telegramJoin) ? <MenuItem onClick={() => onProfile(chat)}><UserRoundCheck aria-hidden="true" strokeWidth={1.5} />Профіль і правила</MenuItem> : null}
             {(queue === 'waiting' || queue === 'ready') ? <MenuItem disabled={chat.publishedToday} onClick={() => onAct(chat, snoozed ? 'unsnooze' : 'snooze', {}, snoozed ? undefined : undo8('Відкладення можна скасувати протягом 8 секунд.', 'unsnooze'))}><Clock3 aria-hidden="true" strokeWidth={1.5} />{snoozed ? 'Повернути зараз' : 'Відкласти на 3 дні'}</MenuItem> : null}
             {telegramJoin && section === 'queue' ? <MenuItem onClick={() => onUnshortlist(chat)}><ListMinus aria-hidden="true" strokeWidth={1.5} />Прибрати з черги</MenuItem> : null}
@@ -108,6 +111,30 @@ export function ChatRow({ chat, queue, section, clock, busy, lastOpened, account
             ) : null}
           </MenuContent>
         </Menu>
+  );
+
+  if (compact !== undefined) {
+    return (
+      <li className="flex items-center gap-3 py-1.5 pl-1">
+        <span className="w-6 shrink-0 text-right font-mono text-[11px] tabular-nums text-ink-3">{compact}</span>
+        <div className="min-w-0 flex-1">
+          <p className="m-0 truncate text-sm" title={chat.name}>{chat.name}</p>
+          <button type="button" className="-mb-1 max-w-full truncate pb-1 text-left font-mono text-[11px] text-ink-2 underline-offset-4 hover:underline" title={chat.link} aria-label={`Відкрити чат: ${chat.link}`} onClick={() => onOpen(chat)}>{compactChatLink(chat.link)}</button>
+          {note ? <p className="m-0 truncate text-xs text-ink-2">{note}</p> : null}
+        </div>
+        {menu}
+      </li>
+    );
+  }
+
+  return (
+    <li className={cn('cv-auto flex flex-col gap-2 rounded-inner border px-4 py-3 transition-colors', chat.publishedToday ? 'border-line opacity-70' : 'border-line bg-sunken')}>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <p className="m-0 truncate text-sm font-medium" title={chat.name}>{chat.name}</p>
+          <button type="button" className="-mb-2 -mt-5 max-w-full truncate pb-2 pt-5 text-left font-mono text-[11px] text-ink-2 underline-offset-4 hover:underline" title={chat.link} aria-label={`Відкрити чат: ${chat.link}`} onClick={() => onOpen(chat)}>{compactChatLink(chat.link)}</button>
+        </div>
+        {menu}
       </div>
 
       {signals.length || chat.archiveReason || (chat.snoozedUntil && chat.snoozedUntil > clock / 1000) || chat.joinedAt ? (
