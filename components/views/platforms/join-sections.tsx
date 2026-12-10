@@ -30,7 +30,7 @@ type Props = {
   /** Скільки «Нових чатів» усього (за пошуком, якщо він активний). */
   poolTotal: number;
   searching: boolean;
-  renderRow: (chat: Chat, section: 'queue' | 'pool', extra?: { note?: string; compact?: number }) => ReactNode;
+  renderRow: (chat: Chat, section: 'queue' | 'pool', extra?: { note?: string; compact?: number; triage?: boolean }) => ReactNode;
   onShowMore: () => void;
   /** Лічильник приєднань вибраного акаунта й перерва (ті самі дані, що в картці «Telegram-акаунти»). */
   account?: TelegramAccount;
@@ -150,7 +150,7 @@ export function JoinSections({ candidates, pool, counts, poolTotal, searching, r
         {parties.length ? parties.map((party) => (
           <div key={party.number} className="flex flex-col gap-2">
             <h4 className="m-0 flex items-baseline gap-2 px-1 pt-1 text-xs font-normal text-ink-2"><span className="text-ink">Партія {party.number}</span><span className="font-mono">№ {party.from}–{party.to}</span></h4>
-            <ul className="m-0 flex list-none flex-col gap-2 p-0"><DuplicateRows items={party.chats.map((chat) => ({ value: chat, id: chat.id, dup: chat.dup }))} renderItem={(chat, note) => renderRow(chat, 'pool', note ? { note } : undefined)} /></ul>
+            <ul className="m-0 flex list-none flex-col divide-y divide-line rounded-inner border border-line bg-sunken px-3 py-0.5"><DuplicateRows items={party.chats.map((chat) => ({ value: chat, id: chat.id, dup: chat.dup }))} renderItem={(chat, note) => renderRow(chat, 'pool', { note, triage: true })} /></ul>
           </div>
         )) : <EmptyState text={searching ? 'Серед нових чатів нічого не знайдено.' : 'Нових чатів немає. Додай їх кнопкою «Додати чати».'} />}
         {remaining > 0 ? <Button variant="outline" onClick={onShowMore}>Показати ще ({remaining})</Button> : null}

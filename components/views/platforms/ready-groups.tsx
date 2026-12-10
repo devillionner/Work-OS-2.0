@@ -10,7 +10,7 @@ import { isSameName } from '@/lib/name-similarity';
 import { DuplicateRows } from '@/components/views/platforms/duplicate-frame';
 
 /** Що додатково показує рядок у групі: пояснення, чому чат тут, і чи публікація вручну лишається другорядною дією. */
-export type RowExtra = { note?: string; manual?: boolean; compact?: number };
+export type RowExtra = { note?: string; manual?: boolean; compact?: number; triage?: boolean };
 
 const GROUPS: Array<{ key: AutopostBucket; label: string; open?: boolean }> = [
   { key: 'ready', label: 'Готові', open: true },

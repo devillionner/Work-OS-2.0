@@ -1,7 +1,9 @@
 'use client';
 
 import { Archive, Check, Clock3, Copy, Ellipsis, ExternalLink, History, ListMinus, Plus, RotateCcw, Send, Trash2, Undo2, UserRoundCheck } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { gsap, matchMotion } from '@/components/motion/gsap';
+import { ARCHIVE_REASONS } from '@/components/views/platforms/archive-reason-dialog';
 import { Button } from '@/components/ui/button';
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from '@/components/ui/menu';
 import { useToast } from '@/components/ui/toast';
@@ -49,12 +51,20 @@ export type ChatRowProps = {
   manual?: boolean;
   /** Компактний рядок черги приєднання (за межами п'ятірки): номер у черзі, назва, посилання й «⋯» з усіма діями. */
   compact?: number;
+  /** Рядок розбору «Нових чатів» Telegram: тап по назві відкриває чат, «+» кладе в чергу, значок архіву — причини одним тапом. */
+  triage?: boolean;
+  /** Архівація з уже вибраною причиною (меню рядка розбору), з тими самими 8 с на «Скасувати». */
+  onArchiveReason?: (chat: Chat, reason: string) => void;
 };
 
+/** Порядок причин у меню розбору: найчастіша для нових чатів — нецільовий. */
+const TRIAGE_REASONS = ['Чат не цільовий', ...ARCHIVE_REASONS.filter((reason) => reason !== 'Чат не цільовий')];
+
 /** Рядок чату: ім'я, сигнали стану, головна дія черги й меню решти дій. Без blur, із content-visibility для довгих списків. */
-export function ChatRow({ chat, queue, section, clock, busy, lastOpened, accounts, whatsappAutopostReady, onAct, onShortlist, onUnshortlist, onPublish, onProfile, onHistory, onArchive, onOpen, onReturn, onDelete, onAssign, onAutopost, note, manual, compact }: ChatRowProps) {
+export function ChatRow({ chat, queue, section, clock, busy, lastOpened, accounts, whatsappAutopostReady, onAct, onShortlist, onUnshortlist, onPublish, onProfile, onHistory, onArchive, onOpen, onReturn, onDelete, onAssign, onAutopost, note, manual, compact, triage, onArchiveReason }: ChatRowProps) {
   const toast = useToast();
   const [copied, setCopied] = useState(false);
+  const rowRef = useRef<HTMLLIElement>(null);
   const snoozed = isSnoozed(chat, clock);
   const blockedByQualification = Boolean(chat.discoveryDecision && chat.discoveryDecision !== 'target');
   const publishable = canPublish(chat, clock);
@@ -112,6 +122,40 @@ export function ChatRow({ chat, queue, section, clock, busy, lastOpened, account
           </MenuContent>
         </Menu>
   );
+
+  // Рядок іде з розбору: коротке зникнення (opacity + зсув праворуч), поки запит іде; при помилці список поверне рядок як був.
+  const leave = (then: () => void) => {
+    const node = rowRef.current;
+    if (node) {
+      const mm = matchMotion((reduced) => { gsap.to(node, reduced ? { opacity: 0.4, duration: 0.12, ease: 'none' } : { opacity: 0, x: 16, duration: 0.2, ease: 'power3.out' }); });
+      window.setTimeout(() => { mm.revert(); }, 4000);
+    }
+    then();
+  };
+
+  if (triage) {
+    return (
+      <li ref={rowRef} className="flex items-center gap-1 py-1 pl-1">
+        <div className="min-w-0 flex-1 py-1">
+          <button type="button" className="block max-w-full truncate text-left text-sm underline-offset-4 hover:underline" title={`${chat.name} — відкрити чат`} onClick={() => onOpen(chat)}>{chat.name}</button>
+          <p className="m-0 truncate font-mono text-[11px] text-ink-3" title={chat.link}>{compactChatLink(chat.link)}{signals.map((signal) => <span key={signal.key} className="font-sans text-ink-2"> · {signal.text.toLowerCase()}</span>)}</p>
+          {note ? <p className="m-0 truncate text-xs text-ink-2">{note}</p> : null}
+        </div>
+        <Menu>
+          <MenuTrigger render={<Button variant="icon" size="md" aria-label={`В архів: «${chat.name}»`} title="В архів" disabled={busy} />}><Archive aria-hidden="true" strokeWidth={1.5} /></MenuTrigger>
+          <MenuContent align="end">
+            <MenuLabel>Причина архіву</MenuLabel>
+            {TRIAGE_REASONS.map((reason) => <MenuItem key={reason} onClick={() => leave(() => (onArchiveReason ? onArchiveReason(chat, reason) : onArchive(chat)))}>{reason}</MenuItem>)}
+            <MenuSeparator />
+            <MenuItem onClick={() => onArchive(chat)}>Інша причина…</MenuItem>
+            <MenuItem onClick={() => void copy()}><Copy aria-hidden="true" strokeWidth={1.5} />{copied ? 'Скопійовано' : 'Копіювати посилання'}</MenuItem>
+            <MenuItem onClick={() => onHistory(chat)}><History aria-hidden="true" strokeWidth={1.5} />Історія чату</MenuItem>
+          </MenuContent>
+        </Menu>
+        <Button variant="icon" size="md" className="border border-line-strong text-ink" aria-label={`У чергу: «${chat.name}»`} title="У чергу" disabled={busy} onClick={() => leave(() => onShortlist(chat))}><Plus aria-hidden="true" strokeWidth={1.5} /></Button>
+      </li>
+    );
+  }
 
   if (compact !== undefined) {
     return (
