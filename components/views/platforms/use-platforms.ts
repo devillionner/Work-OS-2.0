@@ -287,14 +287,12 @@ export function usePlatforms({ enabledPlatforms, syncRevision, businessDate, act
   const hasLoadedData = useRef(false);
   const lastSyncKey = useRef(`${syncRevision}:${businessDate}`);
   const loadedRevision = useRef(0);
-  // Розбір «Нових чатів»: після дії список не перечитується одразу (≈650 рядків D1 за раз), а оновлюється на місці;
-  // з сервера — один раз, коли розбір затих на 4 с. «Скасувати» й інші дії перечитують як завжди.
-  const lightReloadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const scheduleLightReload = () => {
-    if (lightReloadTimer.current) clearTimeout(lightReloadTimer.current);
-    lightReloadTimer.current = setTimeout(() => { lightReloadTimer.current = null; void reloadChats.current(true).then(() => announceDataChange('platforms')); }, 4000);
-  };
-  useEffect(() => () => { if (lightReloadTimer.current) clearTimeout(lightReloadTimer.current); }, []);
+  // Telegram «Для приєднання» (черга й «Нові чати»): після успішної дії список не перечитується (≈650 рядків D1 за раз),
+  // а оновлюється на місці; відповідь сервера несе новий статус і ревізію, тож луна власної зміни теж не перечитує.
+  // Перечитування — лише коли змінив хтось інший (ревізія новіша) або закінчуються завантажені нові чати.
+  const lightInFlight = useRef(0);
+  const revisionDeferred = useRef(false);
+  const latestSyncRevision = useRef(syncRevision);
   const previousFilter = useRef('');
   const restoredView = useRef(false);
   const restoreScroll = useRef<number | null>(null);
@@ -590,9 +588,18 @@ export function usePlatforms({ enabledPlatforms, syncRevision, businessDate, act
     // Ревізія, яку вже бачить список (наприклад, після власної дії, яка щойно перечитала його), вдруге не перечитується.
     const seenAlready = previous.endsWith(`:${businessDate}`) && syncRevision <= loadedRevision.current;
     // Під час розбору «Нових чатів» нова ревізія (від власної дії) не перечитує список одразу: це зробить відкладене перечитування.
-    if (!seenAlready) { if (lightReloadTimer.current) scheduleLightReload(); else queueMicrotask(() => void reloadChats.current(true)); }
+    latestSyncRevision.current = syncRevision;
+    // Поки йде легка дія, ревізія може прийти раніше за її відповідь: рішення відкладається до відповіді.
+    if (!seenAlready) { if (lightInFlight.current > 0) revisionDeferred.current = true; else queueMicrotask(() => void reloadChats.current(true)); }
     if (platform === 'telegram') void loadTelegramAccounts(true);
   }, [syncRevision, businessDate, platform, invalidateQueueCache, active]);
+
+  const poolLoaded = data?.sections ? data.chats.length : null;
+  const poolOnServer = data?.sections?.pool ?? 0;
+  useEffect(() => {
+    if (poolLoaded === null || search.trim() || !active) return;
+    if (poolLoaded < 10 && poolOnServer > poolLoaded) void reloadChats.current(true);
+  }, [poolLoaded, poolOnServer, search, active]);
 
   const applyWaitingCheckView = useCallback((next: WaitingCheckView) => {
     setWaitingCheck((current) => {
@@ -763,11 +770,12 @@ export function usePlatforms({ enabledPlatforms, syncRevision, businessDate, act
 
   async function act(chat: Chat, action: string, extra: Record<string, unknown> = {}, undoSpec?: UndoSpec, options: { light?: boolean } = {}): Promise<ChatActionResult> {
     let result: ChatActionResult = { ok: false, error: 'Інша дія вже виконується. Спробуй ще раз після її завершення.', refresh: false };
+    if (options.light) lightInFlight.current += 1;
     const accepted = await runAction.current(async () => {
       setBusy(chat.id); setError('');
       try {
         const response = await fetch('/api/chats', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: chat.id, action, stateToken: chat.stateToken, accountId: chat.platform === 'telegram' ? (chat.telegramAccountId || accountId) : null, ...extra }) });
-        const body = await response.json() as { error?: string; refresh?: boolean; availableAt?: number; stateToken?: string; snoozedUntil?: number | null; leftAt?: number | null; undoExpiresAt?: number; publicationState?: PublicationState };
+        const body = await response.json() as { error?: string; refresh?: boolean; availableAt?: number; stateToken?: string; status?: string; revision?: number; snoozedUntil?: number | null; leftAt?: number | null; undoExpiresAt?: number; publicationState?: PublicationState };
         if (!response.ok) {
           const failure = body.error || 'Не вдалося виконати дію.';
           if (response.status === 409) await reloadChats.current(true);
@@ -787,22 +795,30 @@ export function usePlatforms({ enabledPlatforms, syncRevision, businessDate, act
           });
           if (action === 'published') setAvailableState((current) => (current ? { ...current, items: current.items.filter((item) => item.id !== state.chatId) } : current));
         }
-        invalidateQueueCache(chat.platform); if (!options.light) announceDataChange('platforms');
+        invalidateQueueCache(chat.platform); announceDataChange('platforms');
         if (action !== 'published') setAvailableState(null);
-        if (options.light) {
+        if (options.light && typeof body.revision === 'number') {
+          loadedRevision.current = Math.max(loadedRevision.current, body.revision);
+          const nextStatus = (typeof body.status === 'string' ? body.status : chat.status) as Chat['status'];
           setData((current) => {
             if (!current || current.requestKey !== requestKey) return current;
-            const queued = action === 'shortlist' && current.candidates;
-            const sections = current.sections ? { queue: current.sections.queue + (queued ? 1 : 0), pool: Math.max(0, current.sections.pool - 1) } : current.sections;
+            const inPool = current.chats.some((item) => item.id === chat.id);
+            const inQueue = (current.candidates ?? []).some((item) => item.id === chat.id);
+            const toQueue = action === 'shortlist' && current.candidates !== undefined;
+            const moved = { ...chat, status: nextStatus, telegramAccountId: chat.telegramAccountId || accountId, stateToken: body.stateToken || chat.stateToken };
+            const counts = nextStatus !== chat.status
+              ? { ...current.counts, [chat.status]: Math.max(0, (current.counts[chat.status] ?? 0) - 1), [nextStatus]: (current.counts[nextStatus] ?? 0) + 1 }
+              : current.counts;
             return {
               ...current,
               chats: current.chats.filter((item) => item.id !== chat.id),
-              candidates: queued ? [...(current.candidates ?? []), { ...chat, telegramAccountId: chat.telegramAccountId || accountId, stateToken: body.stateToken || chat.stateToken }] : current.candidates,
-              sections,
-              total: Math.max(0, current.total - 1),
+              candidates: current.candidates ? [...current.candidates.filter((item) => item.id !== chat.id), ...(toQueue ? [moved] : [])] : current.candidates,
+              sections: current.sections ? { queue: Math.max(0, current.sections.queue - (inQueue ? 1 : 0) + (toQueue ? 1 : 0)), pool: Math.max(0, current.sections.pool - (inPool ? 1 : 0)) } : current.sections,
+              total: inPool ? Math.max(0, current.total - 1) : current.total,
+              counts,
+              joinedToday: action === 'joined' ? [...current.joinedToday, { id: chat.id, name: chat.name, link: chat.link }] : current.joinedToday,
             };
           });
-          scheduleLightReload();
         } else if (action === 'published' || action === 'undo_published') void reloadChats.current(true); else await reloadChats.current(true);
         if (undoable && undoSpec) {
           const undoChat = { ...chat, stateToken: body.stateToken as string, snoozedUntil: body.snoozedUntil ?? chat.snoozedUntil };
@@ -824,8 +840,19 @@ export function usePlatforms({ enabledPlatforms, syncRevision, businessDate, act
         if (publicationAction) { await reloadChats.current(true); announceDataChange('platforms'); }
         result = { ok: false, error: failure, refresh: publicationAction };
         if (action !== 'published') setError(failure);
-      } finally { setBusy(null); }
+      } finally {
+        setBusy(null);
+        if (options.light) {
+          lightInFlight.current = Math.max(0, lightInFlight.current - 1);
+          // Ревізія, що прийшла під час дії, чужа (новіша за ту, яку повернула дія): тоді перечитуємо один раз.
+          if (lightInFlight.current === 0 && revisionDeferred.current) {
+            revisionDeferred.current = false;
+            if (latestSyncRevision.current > loadedRevision.current) void reloadChats.current(true);
+          }
+        }
+      }
     });
+    if (!accepted && options.light) lightInFlight.current = Math.max(0, lightInFlight.current - 1);
     return accepted ? result : { ok: false, error: 'Інша дія вже виконується. Спробуй ще раз після її завершення.', refresh: false };
   }
   useEffect(() => { actRef.current = act; });

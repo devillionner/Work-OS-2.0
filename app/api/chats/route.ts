@@ -18,6 +18,7 @@ import { readSearchIndex, searchIndexKey, storeSearchIndex, type SearchIndexRow 
 import { readJsonObject, sameOrigin } from '@/lib/http-json';
 import { resolveDailyPublicationGoal } from '@/lib/publication-goal';
 import { revisionCacheEntry, matchRevisionJson, putRevisionJson } from '@/lib/revision-cache';
+import { readSyncRevision } from '@/lib/sync-revision';
 
 const PLATFORMS = new Set(['telegram', 'whatsapp', 'viber', 'facebook']);
 const STATUSES = new Set(['to_join', 'waiting', 'ready', 'profile_review', 'archived']);
@@ -287,8 +288,8 @@ export async function POST(request: Request): Promise<Response> {
     reason:typeof body.reason === 'string' ? body.reason : undefined,toPool:body.toPool === true});
   if (!result.ok) return Response.json(result,{status:409});
   if (action === 'archive' || action === 'failed' || action === 'restore' || action === 'joined' || action === 'waiting' || action === 'shortlist' || action === 'unshortlist') {
-    const next = await readChatState(env.DB,user.id,id);
-    return next ? Response.json({ ...result, stateToken: next.state_token })
+    const [next, revision] = await Promise.all([readChatState(env.DB,user.id,id), readSyncRevision(env.DB,user.id)]);
+    return next ? Response.json({ ...result, stateToken: next.state_token, status: next.workflow_status, revision })
       : Response.json({ error: 'Не вдалося підтвердити новий стан. Оновіть список.' }, { status: 409 });
   }
   return Response.json(result,{status:200});
