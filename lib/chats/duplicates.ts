@@ -55,7 +55,22 @@ export function duplicateLinkKey(platform:string,link:string,normalizedLink=''):
   }
   return null;
 }
+/**
+ * Назви-заглушки, які месенджер підставляє замість справжньої назви («Join group chat on Telegram» для приватних запрошень, саме
+ * посилання тощо). Під однією такою назвою стоять різні чати, тож за нею дублікати не шукаються (2026-12-10: 9 різних чатів
+ * «Join group chat on Telegram» пропонувались злити в один).
+ */
+const PLACEHOLDER_NAME = /^(?:join (?:group chat|group|chat|channel) on telegram|telegram(?:: (?:contact|join group chat|view|join).*)?|whatsapp(?: group invite)?|viber(?: community)?|(?:https?:\/\/|t\.me\/|chat\.whatsapp\.com|invite\.viber\.com).*)$/;
+export function isPlaceholderChatName(name:string):boolean {
+  const value=name.normalize('NFKC').replace(/\s+/g,' ').trim().toLowerCase();
+  return !value||PLACEHOLDER_NAME.test(value);
+}
+/** Ключ `платформа|назва` у chat_dup_keys із заглушкою (старі ключі, записані до 3.24.30). */
+function placeholderNameKey(kind:string,key:string):boolean {
+  return kind==='name'&&isPlaceholderChatName(key.slice(key.indexOf('|')+1));
+}
 export function duplicateNameKey(name:string):string {
+  if(isPlaceholderChatName(name)) return '';
   return name.normalize('NFKC').replace(/\s+/g,' ').trim().toLocaleLowerCase('uk-UA');
 }
 
@@ -101,12 +116,12 @@ export async function sweepChatDuplicateIndex(db:D1Database,userId:string,chunks
           SELECT 1 FROM chats o WHERE o.user_id=?2 AND o.platform=chats.platform AND o.normalized_link=?3)`).bind(update.id,userId,update.canon)));
       } catch(error) { console.error('chat duplicate canonical link update failed',error); }
     }
-    const pairs=await db.prepare(`SELECT k1.chat_id AS a,k2.chat_id AS b FROM json_each(?2) j
+    const pairs=await db.prepare(`SELECT k1.chat_id AS a,k2.chat_id AS b,k1.kind AS kind,k1.key AS key FROM json_each(?2) j
       CROSS JOIN chat_dup_keys k1 INDEXED BY chat_dup_keys_chat_idx ON k1.chat_id=j.value
       CROSS JOIN chat_dup_keys k2 ON k2.user_id=k1.user_id AND k2.kind=k1.kind AND k2.key=k1.key AND k2.chat_id<>k1.chat_id
-      WHERE k1.user_id=?1 AND k1.kind IN ('link','name') AND ${NOT_APART_SQL}`).bind(userId,JSON.stringify(ids)).all<{a:string;b:string}>();
+      WHERE k1.user_id=?1 AND k1.kind IN ('link','name') AND ${NOT_APART_SQL}`).bind(userId,JSON.stringify(ids)).all<{a:string;b:string;kind:string;key:string}>();
     const flagged=new Set<string>();
-    for(const pair of pairs.results) { flagged.add(pair.a); flagged.add(pair.b); }
+    for(const pair of pairs.results) { if(placeholderNameKey(pair.kind,pair.key)) continue; flagged.add(pair.a); flagged.add(pair.b); }
     await db.batch([
       db.prepare(`DELETE FROM chat_dup_flags WHERE chat_id IN (SELECT value FROM json_each(?1))`).bind(JSON.stringify(ids)),
       db.prepare(`INSERT OR IGNORE INTO chat_dup_flags(chat_id,user_id) SELECT value,?2 FROM json_each(?1)`).bind(JSON.stringify([...flagged]),userId),
@@ -237,7 +252,7 @@ function view(row:Row):DuplicateChat {
     status:row.workflow_status,archiveReason:row.archive_reason,archivedAt:row.archived_at,
     telegramAccountId:row.telegram_account_id,accountName:row.account_name,stateToken:row.state_token};
 }
-function normalizeDuplicateName(value:string){return cleanChatName(value).normalize('NFKC').toLocaleLowerCase('uk-UA');}
+function normalizeDuplicateName(value:string){return isPlaceholderChatName(value)?'':cleanChatName(value).normalize('NFKC').toLocaleLowerCase('uk-UA');}
 function statusRank(status:string){return status==='archived'?1:0;}
 
 export type MergeResult = {
@@ -265,11 +280,12 @@ export async function mergeDuplicateChats(db:D1Database,input:{
   const keep=found.results.find(row=>row.id===input.keepId)!;
   if(found.results.some(row=>row.platform!==keep.platform)) throw new ChatDuplicateError('Чати з різних платформ зливати не можна.');
   // Кожна копія має збігатися з основним чатом за ключем (посиланням чи назвою): довільне видалення чужого чату неможливе.
-  const linked=await db.prepare(`SELECT DISTINCT b.chat_id AS id FROM chat_dup_keys a
+  const linkedRows=await db.prepare(`SELECT DISTINCT b.chat_id AS id,a.kind AS kind,a.key AS key FROM chat_dup_keys a
     JOIN chat_dup_keys b ON b.user_id=a.user_id AND b.kind=a.kind AND b.key=a.key AND b.chat_id<>a.chat_id
     WHERE a.user_id=?1 AND a.chat_id=?2 AND a.kind IN ('link','name') AND b.chat_id IN (SELECT value FROM json_each(?3))`)
-    .bind(input.userId,input.keepId,JSON.stringify(removeIds)).all<{id:string}>();
-  if(linked.results.length!==removeIds.length) throw new ChatDuplicateError('Ці чати не збігаються за посиланням чи назвою. Оновіть список.',409);
+    .bind(input.userId,input.keepId,JSON.stringify(removeIds)).all<{id:string;kind:string;key:string}>();
+  const linked=new Set(linkedRows.results.filter(row=>!placeholderNameKey(row.kind,row.key)).map(row=>row.id));
+  if(linked.size!==removeIds.length) throw new ChatDuplicateError('Ці чати не збігаються за посиланням чи назвою. Оновіть список.',409);
   const pubs=await db.prepare(`SELECT chat_id,published_on FROM chat_publications WHERE user_id=?1 AND chat_id IN (SELECT value FROM json_each(?2))`)
     .bind(input.userId,JSON.stringify(ids)).all<{chat_id:string;published_on:string}>();
   const daysBefore:Record<string,number>={};
@@ -348,16 +364,17 @@ export type ChatDupInfo = { key:string; exact:boolean; keepId:string; members:Ch
 export async function readChatDupInfo(db:D1Database,userId:string,flaggedIds:string[],activeAccountId:string|null=null):Promise<Map<string,ChatDupInfo>> {
   const result=new Map<string,ChatDupInfo>();
   if(!flaggedIds.length) return result;
-  const pairs=await db.prepare(`SELECT k1.chat_id AS a,k2.chat_id AS b,k1.kind AS kind FROM json_each(?2) j
+  const pairs=await db.prepare(`SELECT k1.chat_id AS a,k2.chat_id AS b,k1.kind AS kind,k1.key AS key FROM json_each(?2) j
     CROSS JOIN chat_dup_keys k1 INDEXED BY chat_dup_keys_chat_idx ON k1.chat_id=j.value
     CROSS JOIN chat_dup_keys k2 ON k2.user_id=k1.user_id AND k2.kind=k1.kind AND k2.key=k1.key AND k2.chat_id<>k1.chat_id
-    WHERE k1.user_id=?1 AND k1.kind IN ('link','name') AND ${NOT_APART_SQL}`).bind(userId,JSON.stringify(flaggedIds)).all<{a:string;b:string;kind:string}>();
-  if(!pairs.results.length) return result;
+    WHERE k1.user_id=?1 AND k1.kind IN ('link','name') AND ${NOT_APART_SQL}`).bind(userId,JSON.stringify(flaggedIds)).all<{a:string;b:string;kind:string;key:string}>();
+  const realPairs=pairs.results.filter(pair=>!placeholderNameKey(pair.kind,pair.key));
+  if(!realPairs.length) return result;
   const parent=new Map<string,string>();
   const find=(id:string):string=>{const p=parent.get(id)??id;if(p===id){parent.set(id,id);return id;}const r=find(p);parent.set(id,r);return r;};
   const exactRoots=new Set<string>();
-  for(const pair of pairs.results){const ra=find(pair.a),rb=find(pair.b);if(ra!==rb)parent.set(rb,ra);}
-  for(const pair of pairs.results) if(pair.kind==='link') exactRoots.add(find(pair.a));
+  for(const pair of realPairs){const ra=find(pair.a),rb=find(pair.b);if(ra!==rb)parent.set(rb,ra);}
+  for(const pair of realPairs) if(pair.kind==='link') exactRoots.add(find(pair.a));
   const ids=[...parent.keys()];
   const [chats,pubs]=await Promise.all([
     db.prepare(`SELECT c.id,c.name,c.link,c.normalized_link,c.platform,c.workflow_status,c.archive_reason,c.telegram_account_id,t.name AS account_name,c.created_at

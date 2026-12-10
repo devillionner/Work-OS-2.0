@@ -30,7 +30,8 @@ export function Dialog({ open, onOpenChange, title, description, children, foote
             <DialogPrimitive.Title className="m-0 text-[17px] font-medium">{title}</DialogPrimitive.Title>
             {description ? <DialogPrimitive.Description className="m-0 text-sm text-ink-2">{description}</DialogPrimitive.Description> : null}
           </div>
-          {children}
+          {/* Довгий вміст (список чатів у питанні про дублікати) гортається всередині вікна: шапка й кнопки лишаються на місці. */}
+          {children ? <div className="scroll-soft -mx-2 flex min-h-0 flex-1 touch-pan-y flex-col gap-4 overflow-y-auto overscroll-contain px-2">{children}</div> : null}
           {footer ? <div className="flex flex-wrap justify-end gap-2">{footer}</div> : null}
         </DialogPrimitive.Popup>
       </DialogPrimitive.Portal>
