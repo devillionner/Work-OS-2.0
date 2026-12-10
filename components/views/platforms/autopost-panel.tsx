@@ -219,7 +219,7 @@ function MaterialRow({ material, editing, onToggle, busy }: { material: Autopost
  * далі розмір партії й кнопка, що говорять числами, оцінка часу, список чатів партії (кожен можна прибрати лише на цей запуск),
  * що саме піде (фото й підпис), стан готовності одним рядком і хід партії. Рідкісне («Скинути чергу») сховане в меню «⋯».
  */
-export function AutopostPanel({ platform, title, description, plan, onLoadPlan, secondsPerChat, readiness, settingsHelp, settingsTitle, material, progress, attention, batchNote, busy, runnerBlocked, headSlot, topSlot, paceSlot, choicesSlot, startSlot, midSlot, startNote, poolPreview, onDecide, onDecideMany, onStart, onStop, onReset }: {
+export function AutopostPanel({ platform, title, description, plan, onLoadPlan, secondsPerChat, readiness, settingsHelp, settingsTitle, settingsOpen, material, progress, attention, batchNote, busy, runnerBlocked, headSlot, topSlot, paceSlot, choicesSlot, startSlot, midSlot, startNote, poolPreview, onDecide, onDecideMany, onStart, onStop, onReset }: {
   platform: 'whatsapp' | 'viber' | 'telegram';
   title: string;
   /** Як працює автопост платформи: згорнуто під заголовком у «Як це працює». */
@@ -231,6 +231,8 @@ export function AutopostPanel({ platform, title, description, plan, onLoadPlan, 
   readiness: AutopostReadiness;
   settingsHelp: ReactNode;
   settingsTitle: string;
+  /** Розгорнути інструкцію самою; за замовчуванням — коли готовність «warn». */
+  settingsOpen?: boolean;
   /** Фото й текст, що йдуть у чати (WhatsApp, Viber); null — матеріал береться з Бібліотеки для кожного чату (Telegram). */
   material: AutopostMaterialProps | null;
   progress: WhatsAppAutopostProgress | null;
@@ -383,7 +385,7 @@ export function AutopostPanel({ platform, title, description, plan, onLoadPlan, 
       {runnerOff ? <RunnerLaunchLink className="self-start" /> : null}
       {platform === 'viber' && /Allow/.test(readiness.text) ? <div className="flex flex-col items-start gap-1.5"><span className="text-[13px] text-ink-2">Потрібно натиснути Allow в Android.</span><WaydroidWindowLink /></div> : null}
       {browserNotice && platform !== 'viber' ? <p className="m-0 flex items-start gap-2 text-[13px] text-warn" role="note"><i aria-hidden="true" className="mt-1.5 size-2 shrink-0 rounded-full bg-warn" />{browserNotice}</p> : null}
-      <details className="group" open={readiness.tone === 'warn'}>
+      <details className="group" open={settingsOpen ?? readiness.tone === 'warn'}>
         <summary className="cursor-pointer list-none text-xs text-ink-2 [&::-webkit-details-marker]:hidden"><span className="underline decoration-line-strong underline-offset-4">{settingsTitle}</span></summary>
         <div className="mt-2 text-sm text-ink-2">{settingsHelp}</div>
       </details>

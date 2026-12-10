@@ -209,6 +209,8 @@ export function TelegramAutopostCard({ accountId, accounts, onSelectAccount, run
       startNote={`${perHour} на годину, з підтвердженням`}
       readiness={readiness}
       settingsTitle="Як підготувати автопост Telegram"
+      // Неприв’язаний акаунт пояснює власний блок із кнопкою нижче: довга інструкція тоді лише заважає.
+      settingsOpen={!unbound && readiness.tone === 'warn'}
       settingsHelp={(
         <ol className="m-0 flex flex-col gap-1.5 pl-5">
           <li>У браузері runner відкрий web.telegram.org/a і залогінься в акаунт, який вибрано вгорі в Work OS.</li>
