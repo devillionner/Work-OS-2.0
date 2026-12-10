@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { missingThrottleFlags } from './cdp-background.mjs';
 import { execFile, execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { IS_WINDOWS, statusFile as defaultStatusFile } from './platform/paths.mjs';
@@ -189,16 +189,26 @@ async function maybeSelfUpdate(){
 // Версію сайту DO шле лише при підключенні, а розгортання з'єднання не рве (27.11: 3.23.3 runner пропустив зовсім, решту бачив лише після
 // ручного перезапуску). Тож раз на 10 хв runner сам читає статичний /runner/manifest.json: це файл сайту, без D1 і без Durable Object.
 const SITE_VERSION_CHECK_MS=10*60_000;
+// Коли востаннє вдалось прочитати версію сайту (трей показує «перевірено о …» і відповідає на «Перевірити оновлення»).
+let siteCheckedAt=0;
 async function checkSiteVersion(){
   if(!readInstalledPackage(rootDir))return;
   try{
     const response=await fetch(`${baseUrl}/runner/manifest.json`,{cache:'no-store',signal:AbortSignal.timeout(15_000)});
     if(!response.ok)return;
     const version=String((await response.json())?.version||'').slice(0,20);
-    if(version&&/^\d+\.\d+\.\d+$/.test(version)){siteVersion=version;void maybeSelfUpdate();}
+    if(version&&/^\d+\.\d+\.\d+$/.test(version)){siteVersion=version;siteCheckedAt=Date.now();setStatus(lastStatus.state,lastStatus.detail);void maybeSelfUpdate();}
   }catch{/* мережа: наступна перевірка за 10 хв */}
 }
 setInterval(()=>{void checkSiteVersion();},SITE_VERSION_CHECK_MS);
+// «Перевірити оновлення» в треї кладе файл check-update поруч зі станом: runner читає версію сайту одразу, а не за 10 хв.
+// Лише локальна перевірка файла; мережа — тільки коли файл є.
+setInterval(()=>{
+  const request=join(dirname(statusFile),'check-update');
+  if(!existsSync(request))return;
+  try{unlinkSync(request);}catch{/* трей перепише */}
+  void checkSiteVersion();
+},3000);
 
 let transferAbort=null;
 function transferProgress(event){
@@ -342,14 +352,14 @@ function setStatus(state,detail){
   const awake=sleepInhibitor.active;
   const day=dayState.snapshot({active:!runnerIdle()});
   const healthLines=Object.fromEntries(['viber','telegram','whatsapp'].map((platform)=>[platform,health.publicState(platform).line]));
-  const key=`${state}|${detail}|${awake}|${JSON.stringify(day)}|${JSON.stringify(healthLines)}|${JSON.stringify(updateInfo)}`;
+  const key=`${state}|${detail}|${awake}|${JSON.stringify(day)}|${JSON.stringify(healthLines)}|${JSON.stringify(updateInfo)}|${siteCheckedAt}`;
   if(key===lastStatusKey)return;
   lastStatusKey=key;
   lastStatus.state=state;lastStatus.detail=detail;
   try{
     mkdirSync(dirname(statusFile),{recursive:true});
     // `awake`: runner тримає блокування сну (трей показує «Не даю заснути: іде автопост»).
-    writeFileSync(`${statusFile}.tmp`,JSON.stringify({state,detail,awake,day,health:healthLines,version:RUNNING_VERSION,update:updateInfo,pid:process.pid,updatedAt:Date.now()}));
+    writeFileSync(`${statusFile}.tmp`,JSON.stringify({state,detail,awake,day,health:healthLines,version:RUNNING_VERSION,update:updateInfo,siteCheckedAt,pid:process.pid,updatedAt:Date.now()}));
     renameSync(`${statusFile}.tmp`,statusFile);
   }catch{}
 }

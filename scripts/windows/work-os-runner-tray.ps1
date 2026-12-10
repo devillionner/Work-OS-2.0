@@ -30,6 +30,7 @@ $LockFile = Join-Path $StateDir 'runner.lock'
 $HintFile = Join-Path $StateDir 'first-run-hint'
 $FailuresDir = Join-Path $StateDir 'failures'
 $SeenVersionFile = Join-Path $StateDir 'runner-version-seen'
+$CheckUpdateFile = Join-Path $StateDir 'check-update'
 $RunnerEnv = Join-Path $ConfigDir 'runner.env'
 $Launcher = Join-Path $Root 'scripts\platform\windows-launch.mjs'
 $Standby = Join-Path $Root 'scripts\platform\runner-standby.mjs'
@@ -315,6 +316,14 @@ $failuresItem.Visible = $false
 $stateItem = Add-Item 'Work OS runner' $null $false
 $updateItem = Add-Item '' $null $false
 $updateItem.Visible = $false
+# «Перевірити оновлення»: runner читає версію сайту одразу (файл check-update), відповідь — рядком оновлення чи сповіщенням «оновлень немає».
+$script:ManualCheckAt = $null
+$checkUpdateItem = Add-Item 'Перевірити оновлення' {
+    try { [System.IO.File]::WriteAllText($CheckUpdateFile, '1') } catch { return }
+    $script:ManualCheckAt = Get-Date
+    $checkUpdateItem.Enabled = $false
+    $checkUpdateItem.Text = 'Перевіряю оновлення…'
+}
 $detailItem = Add-Item '' $null $false
 $awakeItem = Add-Item 'Не даю заснути: іде автопост' $null $false
 $awakeItem.Visible = $false
@@ -451,6 +460,7 @@ $script:Health = $null
 $script:Awake = $false
 $script:RunningVersion = ''
 $script:Update = $null
+$script:SiteCheckedAt = 0
 
 function Read-Status {
     $status = Read-Json $StatusFile
@@ -458,6 +468,7 @@ function Read-Status {
     $script:Awake = [bool]$status.awake
     $script:RunningVersion = if ($status.version) { [string]$status.version } else { '' }
     $script:Update = $status.update
+    $script:SiteCheckedAt = if ($status.siteCheckedAt) { [double]$status.siteCheckedAt } else { 0 }
     $script:Day = $status.day
     $script:Health = $status.health
     $state = if ($status.state) { [string]$status.state } else { 'starting' }
@@ -507,6 +518,31 @@ function Update-UpdateInfo {
         }
         $updateItem.Visible = $true
     } else { $updateItem.Visible = $false }
+    $checked = ''
+    if ($script:SiteCheckedAt -gt 0) {
+        try {
+            $kyiv = [System.TimeZoneInfo]::FindSystemTimeZoneById('FLE Standard Time')
+            $checkedTime = [System.TimeZoneInfo]::ConvertTimeFromUtc([DateTimeOffset]::FromUnixTimeMilliseconds([long]$script:SiteCheckedAt).UtcDateTime, $kyiv)
+            $checked = $checkedTime.ToString('HH:mm')
+        } catch { }
+    }
+    if ($script:ManualCheckAt) {
+        $askedMs = ([DateTimeOffset]$script:ManualCheckAt).ToUnixTimeMilliseconds()
+        if ($script:SiteCheckedAt -ge $askedMs) {
+            $script:ManualCheckAt = $null
+            if (-not ($script:Update -and $script:Update.to)) {
+                $current = if ($script:RunningVersion) { $script:RunningVersion } else { $script:AppVersion }
+                try { $notify.ShowBalloonTip(6000, 'Work OS runner', "Оновлень немає: працює остання версія $current", [System.Windows.Forms.ToolTipIcon]::Info) } catch { }
+            }
+        } elseif (((Get-Date) - $script:ManualCheckAt).TotalSeconds -gt 40) {
+            $script:ManualCheckAt = $null
+            try { $notify.ShowBalloonTip(6000, 'Work OS runner', 'Не вдалося перевірити оновлення: немає зв’язку із сайтом або runner не відповідає.', [System.Windows.Forms.ToolTipIcon]::Warning) } catch { }
+        }
+    }
+    if (-not $script:ManualCheckAt) {
+        $checkUpdateItem.Enabled = (Test-RunnerRunning)
+        $checkUpdateItem.Text = if ($checked) { "Перевірити оновлення · перевірено о $checked" } else { 'Перевірити оновлення' }
+    }
     $running = $script:RunningVersion
     if (-not $running) { return }
     $seen = ''
