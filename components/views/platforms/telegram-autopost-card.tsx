@@ -228,7 +228,7 @@ export function TelegramAutopostCard({ accountId, accounts, onSelectAccount, run
       topSlot={(
         <div className="flex flex-col gap-3">
           {source?.mode === 'pool' ? <PoolRow plan={plan} onOpen={() => setPoolOpen(true)} /> : null}
-          <AccountBinding binding={binding} status={status} busy={busy} runnerOffline={runnerOffline} onBind={onBind} />
+          {unbound ? null : <AccountBinding binding={binding} status={status} busy={busy} runnerOffline={runnerOffline} onBind={onBind} />}
           {(plan?.unscanned ?? 0) > 0 && !running ? (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
               <p className="m-0 min-w-0 flex-1 basis-64 text-xs text-ink-2">{plan?.unscanned} {chatWord(plan?.unscanned ?? 0)} ще не перевірено на гілки: перед публікацією їх швидко відкриє прохід, він не займає місць «на годину». {hasChoices ? 'Можна зробити це наперед кнопкою «Знайти гілки» в блоці «Обери гілку» вище.' : 'Можна зробити це наперед.'}{runnerOffline ? ' Поки runner вимкнений, перевірки чекають у черзі.' : ''}</p>
@@ -237,7 +237,8 @@ export function TelegramAutopostCard({ accountId, accounts, onSelectAccount, run
           ) : null}
         </div>
       )}
-      headSlot={<AccountChips accounts={accounts} accountId={accountId} busy={busy} onSelect={onSelectAccount} />}
+      // Неприв’язаний акаунт блокує автопост, тож кнопка прив’язки стоїть одразу під вибором акаунта, а не внизу картки.
+      headSlot={<><AccountChips accounts={accounts} accountId={accountId} busy={busy} onSelect={onSelectAccount} />{unbound ? <AccountBinding binding={binding} status={status} busy={busy} runnerOffline={runnerOffline} onBind={onBind} /> : null}</>}
       paceSlot={<PaceLine pace={pace} progress={progress} running={running} status={status} noun="публікація" />}
       choicesSlot={<ThreadChoices choices={plan?.threadChoices ?? []} busy={busy} running={running} onChoose={onChooseThread} onScan={onScanThreads} onSkip={onSkipThread} onOpen={onOpenChat} />}
       startSlot={<PaceSegment platform="telegram" value={perHour} onChange={setPerHour} />}
