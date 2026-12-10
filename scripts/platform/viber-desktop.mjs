@@ -624,9 +624,11 @@ async function verifyPreviewTarget(name) {
   // «My Notes Viber Out 5 ChatGP» містить назву цілком, але повна схожість низька. Назва (від 4 літер скелета) всередині рядка — збіг.
   const target = nameSkeleton(name);
   const contained = target.length >= 4 && texts.some((t) => [t.text, ...(t.lines || [])].some((line) => nameSkeleton(String(line || '')).includes(target)));
+  // 3.24.51: лише запис у журнал, без зупинки. 2026-12-10 перевірка тричі поспіль зупинила пробну відправку в «My Notes» хибно: у смузі
+  // були банер оновлення, кнопки Viber, а в зоні шапки — сам перегляд фото (OCR «ІЕЕ ЕЕ: НЕТ КегА»); назви отримувача там немає.
+  // Захист від відправки не туди лишається: шапка звіряється перед вибором файла (`verifyHeader`), залишені перегляди закриваються наперед.
   if (!contained && !match.matched && !words.matched && match.observed.length >= 4 && match.score < 0.5 && words.coverage < 0.3) {
-    await act('preview-close', [], 'preview-close').catch(() => {});
-    throw new DesktopStop('target_unconfirmed', 'before', `у перегляді фото отримувач «${match.observed}», очікувався «${name}»`, match.observed);
+    console.warn(`Viber Desktop: у перегляді фото OCR прочитав «${match.observed.slice(0, 60)}» (очікувався «${name}»); шапку перевірено перед вибором файла, відправляю.`);
   }
 }
 
