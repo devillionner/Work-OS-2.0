@@ -287,6 +287,14 @@ export function usePlatforms({ enabledPlatforms, syncRevision, businessDate, act
   const hasLoadedData = useRef(false);
   const lastSyncKey = useRef(`${syncRevision}:${businessDate}`);
   const loadedRevision = useRef(0);
+  // Розбір «Нових чатів»: після дії список не перечитується одразу (≈650 рядків D1 за раз), а оновлюється на місці;
+  // з сервера — один раз, коли розбір затих на 4 с. «Скасувати» й інші дії перечитують як завжди.
+  const lightReloadTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scheduleLightReload = () => {
+    if (lightReloadTimer.current) clearTimeout(lightReloadTimer.current);
+    lightReloadTimer.current = setTimeout(() => { lightReloadTimer.current = null; void reloadChats.current(true).then(() => announceDataChange('platforms')); }, 4000);
+  };
+  useEffect(() => () => { if (lightReloadTimer.current) clearTimeout(lightReloadTimer.current); }, []);
   const previousFilter = useRef('');
   const restoredView = useRef(false);
   const restoreScroll = useRef<number | null>(null);
@@ -581,7 +589,8 @@ export function usePlatforms({ enabledPlatforms, syncRevision, businessDate, act
     invalidateQueueCache();
     // Ревізія, яку вже бачить список (наприклад, після власної дії, яка щойно перечитала його), вдруге не перечитується.
     const seenAlready = previous.endsWith(`:${businessDate}`) && syncRevision <= loadedRevision.current;
-    if (!seenAlready) queueMicrotask(() => void reloadChats.current(true));
+    // Під час розбору «Нових чатів» нова ревізія (від власної дії) не перечитує список одразу: це зробить відкладене перечитування.
+    if (!seenAlready) { if (lightReloadTimer.current) scheduleLightReload(); else queueMicrotask(() => void reloadChats.current(true)); }
     if (platform === 'telegram') void loadTelegramAccounts(true);
   }, [syncRevision, businessDate, platform, invalidateQueueCache, active]);
 
@@ -752,7 +761,7 @@ export function usePlatforms({ enabledPlatforms, syncRevision, businessDate, act
     openNativeChat(chat.platform, chat.link);
   }
 
-  async function act(chat: Chat, action: string, extra: Record<string, unknown> = {}, undoSpec?: UndoSpec): Promise<ChatActionResult> {
+  async function act(chat: Chat, action: string, extra: Record<string, unknown> = {}, undoSpec?: UndoSpec, options: { light?: boolean } = {}): Promise<ChatActionResult> {
     let result: ChatActionResult = { ok: false, error: 'Інша дія вже виконується. Спробуй ще раз після її завершення.', refresh: false };
     const accepted = await runAction.current(async () => {
       setBusy(chat.id); setError('');
@@ -778,9 +787,23 @@ export function usePlatforms({ enabledPlatforms, syncRevision, businessDate, act
           });
           if (action === 'published') setAvailableState((current) => (current ? { ...current, items: current.items.filter((item) => item.id !== state.chatId) } : current));
         }
-        invalidateQueueCache(chat.platform); announceDataChange('platforms');
+        invalidateQueueCache(chat.platform); if (!options.light) announceDataChange('platforms');
         if (action !== 'published') setAvailableState(null);
-        if (action === 'published' || action === 'undo_published') void reloadChats.current(true); else await reloadChats.current(true);
+        if (options.light) {
+          setData((current) => {
+            if (!current || current.requestKey !== requestKey) return current;
+            const queued = action === 'shortlist' && current.candidates;
+            const sections = current.sections ? { queue: current.sections.queue + (queued ? 1 : 0), pool: Math.max(0, current.sections.pool - 1) } : current.sections;
+            return {
+              ...current,
+              chats: current.chats.filter((item) => item.id !== chat.id),
+              candidates: queued ? [...(current.candidates ?? []), { ...chat, telegramAccountId: chat.telegramAccountId || accountId, stateToken: body.stateToken || chat.stateToken }] : current.candidates,
+              sections,
+              total: Math.max(0, current.total - 1),
+            };
+          });
+          scheduleLightReload();
+        } else if (action === 'published' || action === 'undo_published') void reloadChats.current(true); else await reloadChats.current(true);
         if (undoable && undoSpec) {
           const undoChat = { ...chat, stateToken: body.stateToken as string, snoozedUntil: body.snoozedUntil ?? chat.snoozedUntil };
           toast.push({ message: action === 'published' ? 'Публікацію відмічено. Якщо це помилка, скасуй її зараз.' : undoSpec.label, duration: Math.max(2000, expiresAt - Date.now()), action: { label: 'Скасувати', onClick: () => { void actRef.current(undoChat, undoSpec.action, undoSpec.extra).then((undone) => { if (undone.ok) toast.push({ message: 'Дію скасовано.' }); }); } } });
@@ -825,7 +848,7 @@ export function usePlatforms({ enabledPlatforms, syncRevision, businessDate, act
   }
 
   // Відбір у чергу приєднання вибраного акаунта (кнопка «+» у «Нових чатах») і зворотний крок; обидва скасовуються 8 с.
-  const shortlistChat = (chat: Chat) => act(chat, 'shortlist', {}, { action: 'unshortlist', label: 'Додано в чергу. Можна скасувати протягом 8 секунд.' });
+  const shortlistChat = (chat: Chat, light = false) => act(chat, 'shortlist', {}, { action: 'unshortlist', label: 'Додано в чергу. Можна скасувати протягом 8 секунд.' }, { light });
   const unshortlistChat = (chat: Chat) => act(chat, 'unshortlist', {}, { action: 'shortlist', label: 'Прибрано з черги. Можна скасувати протягом 8 секунд.' });
   // Повернення чату в чергу приєднання: для Telegram без підтвердження, якщо чат не стоїть у слоті розкладу.
   function returnToQueue(chat: Chat) {
