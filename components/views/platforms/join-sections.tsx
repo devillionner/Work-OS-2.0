@@ -40,6 +40,25 @@ type Props = {
   onStartBreak?: (accountId: string, minutes: number) => void;
 };
 
+type PartyState = { key: string; of: ReadonlyMap<string, number>; size: ReadonlyMap<number, number>; last: number };
+const EMPTY_PARTIES: PartyState = { key: '', of: new Map(), size: new Map(), last: 0 };
+
+/** Чистий крок: нові чати пулу дописуються в останню неповну партію чи в наступну; відомі лишаються на місці. */
+function assignParties(state: PartyState, key: string, pool: Chat[]): PartyState {
+  const base = state.key === key ? state : { ...EMPTY_PARTIES, key };
+  const fresh = pool.filter((chat) => !base.of.has(chat.id));
+  if (!fresh.length) return base;
+  const of = new Map(base.of);
+  const size = new Map(base.size);
+  let last = base.last;
+  for (const chat of fresh) {
+    if (!last || (size.get(last) ?? 0) >= PARTY) last += 1;
+    of.set(chat.id, last);
+    size.set(last, (size.get(last) ?? 0) + 1);
+  }
+  return { key, of, size, last };
+}
+
 const formatDuration = (seconds: number) => `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
 
 /** Один рядок під заголовком черги: «Приєднано 3 із 5», коли пора — «Почати 10 хв»; під час перерви — її таймер. */
@@ -71,6 +90,7 @@ export function JoinSections({ candidates, pool, counts, poolTotal, searching, r
   // Під час пошуку решта черги розгорнута сама: знайдений чат не має ховатися під згорткою.
   const restShown = open || searching;
   const newRef = useRef<HTMLElement>(null);
+  const [partyState, setPartyState] = useState<PartyState>(EMPTY_PARTIES);
   const poolKey = pool.map((chat) => chat.id).join('|');
   // Після розбору чату решта рядків під'їжджає на місце прибраного.
   useLayoutEffect(() => { playTriage(newRef.current); }, [poolKey]);
@@ -97,11 +117,22 @@ export function JoinSections({ candidates, pool, counts, poolTotal, searching, r
     }
   };
 
-  const parties: Array<{ number: number; from: number; to: number; chats: Chat[] }> = [];
-  for (let index = 0; index < pool.length; index += PARTY) {
-    const number = index / PARTY + 1;
-    parties.push({ number, from: index + 1, to: Math.min(index + PARTY, poolTotal), chats: pool.slice(index, index + PARTY) });
+  // Партії сталі: чат лишається в партії, куди потрапив при першому показі. Розібраний чат (у чергу чи в архів)
+  // зменшує партію 5 → 4 → … → 0, а не підтягує чат із наступної; порожня партія зникає. Нові чати, що прийшли
+  // з перечитуванням чи «Показати ще», дозаповнюють лише останню неповну партію. Скидається при зміні акаунта чи пошуку.
+  const partyKey = `${account?.id ?? ''}|${searching ? 'q' : ''}`;
+  // Збережене з попередніх рендерів розподілення доповнюється під час рендеру (дозволений у React патерн «стан із попереднього рендеру»).
+  const nextParties = assignParties(partyState, partyKey, pool);
+  if (nextParties !== partyState) setPartyState(nextParties);
+  const grouped = new Map<number, Chat[]>();
+  for (const chat of pool) {
+    const number = nextParties.of.get(chat.id) ?? 1;
+    grouped.set(number, [...(grouped.get(number) ?? []), chat]);
   }
+  const parties = [...grouped.entries()].sort(([a], [b]) => a - b).map(([number, chats]) => ({
+    number, chats, size: nextParties.size.get(number) ?? chats.length,
+    from: (number - 1) * PARTY + 1, to: (number - 1) * PARTY + (nextParties.size.get(number) ?? chats.length),
+  }));
   const remaining = Math.max(0, poolTotal - pool.length);
 
   return (
@@ -154,7 +185,7 @@ export function JoinSections({ candidates, pool, counts, poolTotal, searching, r
         </div>
         {parties.length ? parties.map((party) => (
           <div key={party.number} className="flex flex-col gap-2">
-            <h4 className="m-0 flex items-baseline gap-2 px-1 pt-1 text-xs font-normal text-ink-2"><span className="text-ink">Партія {party.number}</span><span className="font-mono">№ {party.from}–{party.to}</span></h4>
+            <h4 className="m-0 flex items-baseline gap-2 px-1 pt-1 text-xs font-normal text-ink-2"><span className="text-ink">Партія {party.number}</span>{party.chats.length < party.size ? <span>лишилось <span className="font-mono tabular-nums text-ink">{party.chats.length}</span> з <span className="font-mono tabular-nums">{party.size}</span></span> : <span className="font-mono">№ {party.from}–{party.to}</span>}</h4>
             <ul className="m-0 flex list-none flex-col divide-y divide-line rounded-inner border border-line bg-sunken px-3 py-0.5"><DuplicateRows items={party.chats.map((chat) => ({ value: chat, id: chat.id, dup: chat.dup }))} renderItem={(chat, note) => renderRow(chat, 'pool', { note, triage: true })} /></ul>
           </div>
         )) : <EmptyState text={searching ? 'Серед нових чатів нічого не знайдено.' : 'Нових чатів немає. Додай їх кнопкою «Додати чати».'} />}
