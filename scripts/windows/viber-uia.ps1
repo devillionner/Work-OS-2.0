@@ -144,6 +144,16 @@ function Reply($value) {
             for ($i = 0; $i -lt 3 -and $script:fgBefore -ne [IntPtr]::Zero -and [VU]::GetForegroundWindow() -eq $script:hwnd; $i++) {
                 [VU]::SwitchToThisWindow($script:fgBefore, $true); Start-Sleep -Milliseconds 300
             }
+            # 3.24.53: SwitchToThisWindow з фонового процесу Windows інколи не виконує (замок переднього плану; 2026-12-10 «scroll-bottom»
+            # лишив Viber наперед, і автопост став на 30 хв). Згортання Viber Windows виконує завжди й сам активує попереднє вікно; далі
+            # Viber одразу показується назад без активації й під усіма вікнами (згорнутий Qt не малює кадр і не віддає дерево UIA).
+            if ([VU]::GetForegroundWindow() -eq $script:hwnd) {
+                [void][VU]::ShowWindow($script:hwnd, 6); Start-Sleep -Milliseconds 250
+                [void][VU]::ShowWindow($script:hwnd, 4)
+                [void][VU]::SetWindowPos($script:hwnd, [IntPtr]1, 0, 0, 0, 0, 0x0013)
+                Start-Sleep -Milliseconds 200
+                if ([VU]::GetForegroundWindow() -eq $script:hwnd -and $script:fgBefore -ne [IntPtr]::Zero) { [VU]::SwitchToThisWindow($script:fgBefore, $true); Start-Sleep -Milliseconds 200 }
+            }
             if ([VU]::GetForegroundWindow() -eq $script:hwnd) { $value['focusStolen'] = $true } else { $value['focusRestored'] = $true }
         }
     }

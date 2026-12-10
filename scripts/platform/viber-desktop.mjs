@@ -38,7 +38,10 @@ const POST_TIMEOUT_MS = 4 * 60_000;
 const VERIFY_TIMEOUT_MS = 3 * 60_000;
 const CONFIRM_TEXT_MS = 40_000;
 const CONFIRM_PHOTO_MS = 90_000;
-const FOCUS_PAUSE_MS = 30 * 60_000;
+// 3.24.53: перший раз, коли повернути вікно людині не вдалось, автопост іде далі (помічник уже згортає Viber і показує його назад без
+// активації); пауза 5 хв — лише коли таке повторилось за 15 хв. Раніше одна така дія ставила Viber на 30 хв.
+const FOCUS_PAUSE_MS = 5 * 60_000;
+const FOCUS_REPEAT_MS = 15 * 60_000;
 /** Кнопки діалогів і панелей, які безпечно закривати. «Turn on», «Allow», «Enable», оплата, «Leave and delete», «Report» — ніколи. */
 const SAFE_DISMISS = ['got it', 'not now', 'skip', 'maybe later', 'no thanks', 'later', 'close', 'ok', 'cancel', 'dismiss'];
 const FORBIDDEN_BUTTON = /(turn on|allow|enable|pay|buy|purchase|subscribe|leave|delete|report|block|remove|clear chat)/i;
@@ -55,6 +58,7 @@ class DesktopStop extends Error {
 }
 
 let focusStolenAt = 0;
+let focusStolenFirstAt = 0;
 let busy = null;
 
 /** Запуск PowerShell-помічника окремим процесом (запасний шлях, коли постійний помічник не стартував): один рядок JSON у відповідь, без вікон. */
@@ -133,7 +137,11 @@ const dialog = (command, extra = [], timeout = 30_000) => ps(DIALOG, ['-Command'
 function noteFocus(result, what) {
   // Журнал: яка дія на мить перехопила активне вікно (повернуто одразу) — щоб прибрати її зовсім.
   if (result?.focusRestored) console.warn(`Viber Desktop: дія «${what}» на мить стала активним вікном; повернуто людині.`);
-  if (result?.focusStolen) { focusStolenAt = Date.now(); console.warn(`Viber Desktop: дія «${what}» забрала активне вікно у людини; Viber піде на паузу.`); }
+  if (result?.focusStolen) {
+    const now = Date.now();
+    if (now - focusStolenFirstAt < FOCUS_REPEAT_MS) { focusStolenAt = now; console.warn(`Viber Desktop: дія «${what}» знову лишила Viber активним вікном; пауза Viber 5 хв.`); }
+    else { focusStolenFirstAt = now; console.warn(`Viber Desktop: дія «${what}» лишила Viber активним вікном; працюю далі, пауза — лише якщо повториться за 15 хв.`); }
+  }
   return result;
 }
 const act = async (command, extra, what, timeout) => noteFocus(await uia(command, extra, timeout), what || command);
