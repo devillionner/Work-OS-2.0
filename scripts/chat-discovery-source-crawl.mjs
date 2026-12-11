@@ -1,7 +1,7 @@
 // Discovery source plan since 2026-10-02 (operator decision): public Telegram GROUPS only, no channels,
 // no generic web/Brave/tg.me/Lyzem crawl. The server-side web-crawl graph (search.brave.com, tg.me
 // directory, lyzem.com, cross-page Telegram-channel graph traversal) this file used to run was retired
-// 2026-10-04 — the runner never called it (see docs/TODO.md) — and has been deleted here along with its
+// 2026-10-04 — the runner never called it (see docs/DECISIONS.md) — and has been deleted here along with its
 // private helpers (fetchText/decode/strip/telegramChannel/telegramTitle/escapeRegExp/placeMatches/
 // canonicalInvite and the ranking functions). What remains is the live path: workbookSearchPlan builds the
 // Telegram search-query plan, telegramGroupDiscoveryPlan turns it (plus the owner's already-joined Telegram
