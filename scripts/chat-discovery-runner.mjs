@@ -412,6 +412,9 @@ async function inspectTask(task){
     }
     console.log('Falling back to operator-confirmed inspection; no callback was sent for the ambiguous browser state.');
   }
+  // 3.24.56: ручна перевірка (посилання поверх вікон + питання в терміналі) можлива лише з консоллю. Runner на Windows працює без неї:
+  // Viber-кандидати (`viber_native`) та інші не-WhatsApp задачі повертаються в чергу, нічого не відкривається й не питається.
+  if(!process.stdin.isTTY)return {kind:'blocked',reason:'manual_inspection_unavailable'};
   return {kind:'result',result:await inspect(task)};
 }
 
@@ -1695,6 +1698,7 @@ async function handleDiscoveryTask(ws,task){
       if(!process.stdin.isTTY){releaseTask(ws,'discovery',task,Number(taskBlockedUntil.get(task.candidateId)||0));return;}
       console.log('Falling back to operator-confirmed leave; no callback was sent for the ambiguous browser state.');
     }
+    if(!process.stdin.isTTY){markTaskBlocked(task,'manual_leave_unavailable');releaseTask(ws,'discovery',task,Number(taskBlockedUntil.get(task.candidateId)||0));return;}
     openUrl(task.link);
     console.log(`\nLeave requested: ${task.name}`);
     const targetVerified=yes(await terminal.question(`Exact target verified as "${task.expectedTarget?.name||task.name}"? [y/N] `));

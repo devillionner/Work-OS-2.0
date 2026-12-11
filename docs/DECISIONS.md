@@ -246,3 +246,7 @@ vinext (App Router, сумісний з Next, на Vite + Cloudflare Workers) ·
 
 - Таблиця аудиту й план доробки — у задачі 1 `docs/ROADMAP.md`. Коротко: WhatsApp-гілка вся на CDP і від ОС не залежить, але на Windows наскрізно не проганялась (і залежить від внутрішніх модулів WhatsApp Web `WAWebGroupQueryJob`, `WAWebGroupInviteJob`, `WAWebExitGroupAction`). Viber-гілки немає: Telegram-обхід збирає лише `chat.whatsapp.com`, задача автопошуку жорстко WhatsApp, а Viber-кандидати executor (`viber_native`) ідуть у ручну термінальну перевірку, яка без консолі відкриває посилання поверх вікон і чекає відповіді в терміналі.
 - Нічого не змінено в коді; версію не піднято. Не перевірено: живий прогін на ПК, наявність Viber-кандидатів у D1.
+
+## 3.24.56 — 2026-12-11 — запобіжник ручної перевірки автопошуку без консолі (Claude Code)
+
+- Аудит задачі 1 (PR 130): runner для Viber-кандидатів (`viber_native`) і будь-яких не-WhatsApp задач автопошуку йшов у ручну перевірку: `openUrl` (посилання поверх вікон людини) і питання в терміналі, якого в runner на Windows немає. Тепер без консолі (`!process.stdin.isTTY`) `inspectTask` віддає `blocked` (`manual_inspection_unavailable`), а ручний вихід — `markTaskBlocked` + повернення в чергу (`manual_leave_unavailable`). Рішення власника щодо Viber-пошуку: варіант А з ручним розбором (ROADMAP 1d). Перевірено: `node --check`, lint, typecheck, build. Не перевірено: живий випадок (чи є такі кандидати в D1, невідомо: віддалені запити заборонені).
