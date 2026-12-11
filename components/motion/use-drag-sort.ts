@@ -96,6 +96,8 @@ export function useDragSort({ root, enabled, itemSelector = '[data-sort-id]', si
     const instances = items.map((item) => {
       const press = { x: 0, y: 0, timer: 0, tap: false };
       const settle = () => gsap.to(item, { x: 0, y: 0, scale: 1, duration: prefersReducedMotion() ? 0.01 : 0.24, ease: 'expo.out' });
+      // Палець: Draggable знову вимикається (наступні дотики йдуть у прокрутку); disable() знімає touch-action, повертаємо pan-y.
+      const rest = () => { if (!coarse) return; instance.disable(); item.style.touchAction = 'pan-y'; };
       const instance = Draggable.create(item, {
         type: 'x,y',
         zIndexBoost: true,
@@ -110,15 +112,15 @@ export function useDragSort({ root, enabled, itemSelector = '[data-sort-id]', si
         onRelease: () => {
           gsap.to(item, { scale: 1, duration: 0.16 });
           item.classList.remove('shadow-float');
-          // Довге натискання без руху: Draggable знову вимикається, інакше наступні дотики йдуть у нього, а не в прокрутку.
-          if (coarse) instance.disable();
+          // Довге натискання без руху не дає onDragEnd, тож вимикаємо й тут (на цей момент isDragging уже false, dragend не дублюється).
+          rest();
         },
         onClick: () => latestClick.current?.(item.dataset.sortId ?? ''),
         onDragEnd: function () {
           const point = pointOf(this);
           const target = targetAt(item, point.x, point.y);
           clearOver();
-          if (coarse) instance.disable();
+          rest();
           const id = item.dataset.sortId ?? '';
           const fromGroup = item.dataset.sortGroup ?? '';
           if (!target || (target.beforeId === id)) { settle(); return; }
