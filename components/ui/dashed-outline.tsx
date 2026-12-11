@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 
 /**
  * Пунктирна обвідка pill-кнопки з довшими штрихами, ніж дає `border-dashed`.
- * Кладеться всередину елемента з `position: relative`; колір — `currentColor`.
+ * Кладеться всередину елемента з `position: relative`; колір — як у рамки outline-кнопки (`--line-strong`).
  * Штрихи розподіляються рівно по периметру (pathLength), тож на стику немає обрізаного штриха.
  */
 export function DashedOutline({ dash = 8, gap = 6 }: { dash?: number; gap?: number }) {
@@ -35,7 +35,7 @@ export function DashedOutline({ dash = 8, gap = 6 }: { dash?: number; gap?: numb
   }
 
   return (
-    <svg ref={ref} aria-hidden="true" focusable="false" className="pointer-events-none absolute inset-0" style={{ width: '100%', height: '100%' }}>
+    <svg ref={ref} aria-hidden="true" focusable="false" className="pointer-events-none absolute inset-0 text-line-strong" style={{ width: '100%', height: '100%' }}>
       {rect}
     </svg>
   );
