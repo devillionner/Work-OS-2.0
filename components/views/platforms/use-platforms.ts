@@ -802,6 +802,12 @@ export function usePlatforms({ enabledPlatforms, syncRevision, businessDate, act
           const nextStatus = (typeof body.status === 'string' ? body.status : chat.status) as Chat['status'];
           setData((current) => {
             if (!current || current.requestKey !== requestKey) return current;
+            // Розбір Viber-чату з автопошуку (ROADMAP 1e): статус той самий, міняється лише рішення — рядок переходить
+            // із блоку «Нові чати з пошуку» у звичайну чергу на місці, без перечитування списку.
+            if (chat.platform === 'viber' && (action === 'shortlist' || action === 'unshortlist')) {
+              const decided: Chat = { ...chat, discoveryDecision: action === 'shortlist' ? 'target' : 'review', stateToken: body.stateToken || chat.stateToken };
+              return { ...current, chats: current.chats.map((item) => (item.id === chat.id ? decided : item)) };
+            }
             const inPool = current.chats.some((item) => item.id === chat.id);
             const inQueue = (current.candidates ?? []).some((item) => item.id === chat.id);
             const toQueue = action === 'shortlist' && current.candidates !== undefined;

@@ -6,6 +6,7 @@ import { publicationAvailability, recordManualPublication, undoManualPublication
 import { changeChatSnooze } from '@/lib/chats/snooze';
 import { readChatState } from '@/lib/chats/state';
 import { transitionChat } from '@/lib/chats/transitions';
+import { triageViberDiscoveryChat } from '@/lib/chats/viber-triage';
 import { CHAT_ROW_JOINS, chatListPageStatement, chatRowColumns, telegramJoinQueueStatement, telegramJoinSectionCountsStatement, telegramNewChatsStatement } from '@/lib/chats/list-query';
 import { resolveTelegramAccount } from '@/lib/chats/telegram-account';
 import { availableTodayStatement, joinedTodayStatement, publishedTodayStatement } from '@/lib/chats/daily-links';
@@ -281,6 +282,15 @@ export async function POST(request: Request): Promise<Response> {
     if(body.confirmation!=='PERMANENTLY_DELETE_NONEXISTENT_CHAT') return Response.json({error:'Потрібне явне підтвердження остаточного видалення.'},{status:400});
     const result=await permanentlyDeleteChat(env.DB,{userId:user.id,chat,now});
     return Response.json(result,{status:result.ok?200:409});
+  }
+
+  // ROADMAP 1e: розбір Viber-чатів з автопошуку («У чергу» / «Скасувати») — рішення кандидата, статус чату той самий.
+  if ((action === 'shortlist' || action === 'unshortlist') && chat.platform === 'viber') {
+    const result = await triageViberDiscoveryChat(env.DB, { userId: user.id, chat, qualify: action === 'shortlist', now });
+    if (!result.ok) return Response.json({ ...result, refresh: true }, { status: 409 });
+    const [next, revision] = await Promise.all([readChatState(env.DB,user.id,id), readSyncRevision(env.DB,user.id)]);
+    return next ? Response.json({ ok: true, stateToken: next.state_token, status: next.workflow_status, revision })
+      : Response.json({ error: 'Не вдалося підтвердити новий стан. Оновіть список.' }, { status: 409 });
   }
 
   const targetAccount = action === 'assign_account' ? requestedAccount : accountId;

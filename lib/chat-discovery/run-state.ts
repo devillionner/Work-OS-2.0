@@ -49,6 +49,8 @@ export type DiscoveryRunState = {
   completionReason: 'goal_reached' | 'sources_exhausted' | 'source_error' | null;
   candidates: RunCandidate[];
   confirmedThisRun?: number;
+  /** ROADMAP 1e: Viber-чати, які цей запуск поклав у Viber «Для приєднання» на ручний розбір (повз чергу перевірки). */
+  viberImported?: number;
   activeCandidateId?: string | null;
   activeCandidateName?: string | null;
   activeCandidateLink?: string | null;
@@ -68,7 +70,7 @@ export type SourceBatch = {
   warnings?: RunIssue[];
 };
 export type SourcePreviewOutcome =
-  | { ok: true; sourceUrl: string; previews: LocalDiscoveryPreview[]; added: number; duplicates: number; extracted?: number }
+  | { ok: true; sourceUrl: string; previews: LocalDiscoveryPreview[]; added: number; duplicates: number; extracted?: number; viberImported?: number }
   | { ok: false; sourceUrl: string; query: string; reason: string };
 export type SourceFeedbackEntry = {
   score: number; lastCrawledAt: number; lastOutcomeAt: number; added: number; duplicates: number;
@@ -159,7 +161,8 @@ export function pauseOnSourceBlock(state: DiscoveryRunState, issue: RunIssue, no
   };
 }
 
-function hardNoise(candidate: { name?: unknown }) {
+/** Шум, який не варто навіть показувати: події, реєстрації, соцмережі за назвою (WhatsApp-черга й Viber-розбір). */
+export function isHardNoise(candidate: { name?: unknown }) {
   const label = String(candidate?.name || '').trim().toLocaleLowerCase('uk-UA');
   const hasDigit = [...label].some((char) => char >= '0' && char <= '9');
   return ['tiktok', 'facebook', 'instagram'].includes(label)
@@ -245,7 +248,7 @@ export function nextCandidateTask(state: DiscoveryRunState, now: number): { stat
   if (!state.running || !state.runId) return { state, task: null };
   let changed = false;
   const candidates = state.candidates.map((candidate) => {
-    if (candidate.preflightState === 'queued' && hardNoise(candidate)) { changed = true; return rejectAsNoise(candidate); }
+    if (candidate.preflightState === 'queued' && isHardNoise(candidate)) { changed = true; return rejectAsNoise(candidate); }
     return candidate;
   });
   const next = changed ? { ...state, candidates } : state;
@@ -408,18 +411,19 @@ export function applySourceBatch(
 ): { state: DiscoveryRunState; added: number; duplicates: number; rejected: number; errors: number; sourceStats: SourceFeedbackEvent[] } {
   const byKey = new Map(state.candidates.map((candidate) => [`${candidate.platform}|${candidate.link}`, candidate]));
   const issues: RunIssue[] = [...(batch.errors || [])];
-  let added = 0, duplicates = 0, rejected = 0, errors = issues.length;
+  let added = 0, duplicates = 0, rejected = 0, viberImported = 0, errors = issues.length;
   const sourceStats: SourceFeedbackEvent[] = [];
   for (const outcome of outcomes) {
     if (!outcome.ok) { errors += 1; issues.push({ reason: outcome.reason, query: outcome.query }); continue; }
     added += outcome.added;
     duplicates += outcome.duplicates;
+    viberImported += outcome.viberImported ?? 0;
     sourceStats.push({ sourceUrl: outcome.sourceUrl, added: outcome.added, duplicates: outcome.duplicates });
     for (const preview of outcome.previews) {
       const key = `${preview.platform}|${preview.link}`;
       if (byKey.has(key)) continue;
       const candidate: RunCandidate = { ...preview, preflightState: 'queued', preflightReasonCodes: [], leftAfterCheck: false };
-      if (hardNoise(candidate)) { rejected += 1; byKey.set(key, rejectAsNoise(candidate)); }
+      if (isHardNoise(candidate)) { rejected += 1; byKey.set(key, rejectAsNoise(candidate)); }
       else byKey.set(key, candidate);
     }
   }
@@ -438,6 +442,7 @@ export function applySourceBatch(
     processed: state.processed + added + duplicates,
     duplicates: state.duplicates + duplicates,
     rejected: state.rejected + rejected,
+    viberImported: (state.viberImported ?? 0) + viberImported,
     candidates: [...byKey.values()],
     sourceExhausted: state.sourceExhausted || (errors === 0 && batch.done),
     lastActivityAt: now,

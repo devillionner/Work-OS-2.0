@@ -42,7 +42,7 @@ import {
 } from '../lib/messenger-automation.ts';
 import { readDiscoveryExecutorQueue, completeDiscoveryExternalLeave } from '../lib/chat-discovery/executor.ts';
 import { applyDiscoveryInspection } from '../lib/chat-discovery/inspection.ts';
-import { previewTelegramDiscoveryText, readDiscoveryTelegramGroupSources } from '../lib/chat-discovery/local-preview.ts';
+import { importViberDiscoveryPreviews, previewTelegramDiscoveryText, readDiscoveryTelegramGroupSources } from '../lib/chat-discovery/local-preview.ts';
 import chatDiscoverySeeds from '../lib/chat-discovery/seeds.ts';
 import {
   applyResult as applyRunResult,
@@ -1208,7 +1208,8 @@ export class OwnerChannel {
   // the queue is short — the same turn-taking the runner's own loop did when the state lived in the tab
   // (both need their browser tab in the foreground). D1 is only read here (duplicate check of new invites,
   // and the owner's joined Telegram groups once per run start); results reach D1 only through the
-  // operator's «Підтвердити» / «Архівувати всі».
+  // operator's «Підтвердити» / «Архівувати всі». The one exception is Viber (ROADMAP 1e): its links are not
+  // checked by the runner and land in Viber «Для приєднання» right away, for the operator to triage by hand.
 
   /** @param {string} runId */
   async runPlanMessage(runId) {
@@ -1350,9 +1351,15 @@ export class OwnerChannel {
       };
       if (!source.text || !source.sourceUrl) continue;
       try {
-        const preview = await previewTelegramDiscoveryText(this.env.DB, userId, { ...source, knownLinks, minMembers: 700 }, Math.floor(now / 1000));
+        const preview = await previewTelegramDiscoveryText(this.env.DB, userId, { ...source, knownLinks, minMembers: 700, withViber: true }, Math.floor(now / 1000));
         for (const item of preview.previews) knownLinks.push(item.link);
-        outcomes.push({ ok: true, sourceUrl: source.sourceUrl, previews: preview.previews, added: preview.batch.added, duplicates: preview.batch.duplicates, extracted: preview.batch.extracted });
+        // ROADMAP 1e: Viber links skip the runner check entirely. They go straight to Viber «Для приєднання» as
+        // untriaged chats (D1 writes by unique link key); only WhatsApp invites are queued for the runner.
+        const viber = preview.previews.filter((item) => item.platform === 'viber');
+        const viberImport = viber.length ? await importViberDiscoveryPreviews(this.env.DB, userId, viber, Math.floor(now / 1000)) : null;
+        outcomes.push({ ok: true, sourceUrl: source.sourceUrl, previews: preview.previews.filter((item) => item.platform !== 'viber'),
+          added: preview.batch.added - viber.length + (viberImport?.imported ?? 0), duplicates: preview.batch.duplicates,
+          extracted: preview.batch.extracted, viberImported: viberImport?.imported ?? 0 });
       } catch (error) {
         const reason = error instanceof Error ? error.message.slice(0, 200) : 'preview_failed';
         console.warn('Discovery run source preview failed', reason);

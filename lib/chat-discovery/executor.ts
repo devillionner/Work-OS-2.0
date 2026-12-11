@@ -51,16 +51,16 @@ export const RETIRED_WAITING_CHECK_CANDIDATE_SQL = `id LIKE 'waiting-%'`;
 
 
 export function discoveryExecutorQueueStatement(db: D1Database, userId: string, now: number, limit: number) {
-  // Three branches, each a range of the (user_id,platform,membership_state,…) index, instead of one
+  // Two branches, each a range of the (user_id,platform,membership_state,…) index, instead of one
   // filter over every candidate the owner ever had: left and pending WhatsApp candidates — usually most
-  // of them — are never read. The result set and order are the same as the single-filter query.
+  // of them — are never read.
+  // WhatsApp only: Viber candidates are never checked by the runner (owner decision 2026-12-11, ROADMAP 1d/1e —
+  // a Viber Desktop check would steal focus). Found Viber chats wait in Viber «Для приєднання» for the operator's
+  // manual triage, so there are no `viber_native` tasks at all.
   const columns = 'id,version,platform,name,normalized_link,membership_state,inspection_state,decision,imported_chat_id,checked_at,updated_at';
   // Unary + keeps SQLite off the imported_chat_id index, which would range over every platform.
   const owned = `user_id=?1 AND +imported_chat_id IS NOT NULL AND NOT (${RETIRED_WAITING_CHECK_CANDIDATE_SQL})`;
   return db.prepare(`SELECT ${columns} FROM (
-      SELECT ${columns} FROM chat_discovery_candidates
-        WHERE ${owned} AND platform='viber' AND membership_state<>'left'
-      UNION ALL
       SELECT ${columns} FROM chat_discovery_candidates
         WHERE ${owned} AND platform='whatsapp' AND membership_state='not_checked'
           AND (checked_at IS NULL OR checked_at<=?2-${RETRY_AFTER_ATTEMPT_SECONDS})

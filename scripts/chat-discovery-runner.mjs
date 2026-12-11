@@ -820,7 +820,8 @@ async function crawlTelegramGroupStep(step,local,onGroupSource=null,onProgress=n
           if(onProgress)onProgress(outcome.scannedGroups.length,groups.length,invitesFound);
           continue;
         }
-        console.log(`Telegram [${session.label}] group @${group.username} (${scan.memberCount??'?'} members): ${scan.invites.length} WhatsApp invites`);
+        const viberCount=scan.invites.filter(invite=>!String(invite.link||'').includes('chat.whatsapp.com')).length;
+        console.log(`Telegram [${session.label}] group @${group.username} (${scan.memberCount??'?'} members): ${scan.invites.length-viberCount} WhatsApp invites, ${viberCount} Viber links`);
         invitesFound+=scan.invites.length;
         const source=telegramGroupSource(scan,{query,place:step.place||''});
         if(source){
