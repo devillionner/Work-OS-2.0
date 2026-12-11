@@ -41,6 +41,9 @@ async function filesReady() {
   return true;
 }
 
+/** Чи Tesseract уже на місці (для перевірки готовності; нічого не качає). */
+export async function tesseractReady() { return filesReady(); }
+
 async function download(item, dir) {
   const file = join(dir, item.name);
   if (existsSync(file) && (await sha256File(file)) === item.sha256) return;

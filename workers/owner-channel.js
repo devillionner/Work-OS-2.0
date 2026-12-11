@@ -103,6 +103,19 @@ function kyivHour(ms) {
 /** Інтервал між публікаціями Telegram, якщо оператор ще не вибирав «на годину»: 5 на годину. */
 const TELEGRAM_DEFAULT_INTERVAL_SECONDS = 720;
 const AUTOPOST_PLATFORMS = ['whatsapp', 'viber', 'telegram'];
+const READINESS_STATES = ['ok', 'problem', 'later', 'unknown'];
+
+/** Готовність ПК від runner: до 16 пунктів з обрізаними рядками (стан DO маленький, текст іде лише в картку). */
+function cleanRunnerReadiness(message) {
+  const items = message.items.slice(0, 16).filter((item) => item && typeof item === 'object' && typeof item.key === 'string').map((item) => ({
+    key: item.key.slice(0, 24),
+    state: READINESS_STATES.includes(item.state) ? item.state : 'unknown',
+    title: String(item.title || '').slice(0, 60),
+    text: String(item.text || '').slice(0, 200),
+    ...(typeof item.fix === 'string' && item.fix ? { fix: item.fix.slice(0, 400) } : {}),
+  }));
+  return { at: Number(message.at) || Date.now(), items };
+}
 /**
  * Два канали видачі, що працюють паралельно: Viber керує Android через adb, а WhatsApp і Telegram ділять одну вкладку браузера
  * (їх у runner усе одно виконує по черзі). Платформи в різних каналах не чекають одна одну.
@@ -367,7 +380,7 @@ export class OwnerChannel {
   async onBrowserConnected(server, userId) {
     const state = await this.readState();
     if (userId && state.userId !== userId) { state.userId = userId; await this.writeState(state); }
-    server.send(JSON.stringify({ type: 'hello', processes: state.processes, runnerConnected: this.openRunnerCount() > 0, ...(state.runnerVersion ? { runnerVersion: state.runnerVersion } : {}), ...(state.runnerOs ? { runnerOs: state.runnerOs } : {}), ...(state.runnerNotices ? { runnerNotices: state.runnerNotices } : {}), ...(state.viberStatus ? { viberStatus: state.viberStatus } : {}), ...(state.autopostStatus ? { autopostStatus: state.autopostStatus } : {}), ...(state.autopostPace ? { autopostPace: state.autopostPace } : {}), ...(state.autopostHealth ? { autopostHealth: state.autopostHealth } : {}), ...(state.autopostPace?.telegram ? { telegramPace: state.autopostPace.telegram } : {}), autopostSteps: await this.freshAutopostSteps(), ...(state.runnerTransfer ? { runnerTransfer: state.runnerTransfer } : {}) }));
+    server.send(JSON.stringify({ type: 'hello', processes: state.processes, runnerConnected: this.openRunnerCount() > 0, ...(state.runnerVersion ? { runnerVersion: state.runnerVersion } : {}), ...(state.runnerOs ? { runnerOs: state.runnerOs } : {}), ...(state.runnerNotices ? { runnerNotices: state.runnerNotices } : {}), ...(state.viberStatus ? { viberStatus: state.viberStatus } : {}), ...(state.autopostStatus ? { autopostStatus: state.autopostStatus } : {}), ...(state.autopostPace ? { autopostPace: state.autopostPace } : {}), ...(state.autopostHealth ? { autopostHealth: state.autopostHealth } : {}), ...(state.autopostPace?.telegram ? { telegramPace: state.autopostPace.telegram } : {}), autopostSteps: await this.freshAutopostSteps(), ...(state.runnerTransfer ? { runnerTransfer: state.runnerTransfer } : {}), ...(state.runnerReadiness ? { runnerReadiness: state.runnerReadiness } : {}) }));
   }
 
   /**
@@ -610,6 +623,12 @@ export class OwnerChannel {
     }
     if (message.type === 'progress' && message.process === 'autopost_step' && typeof message.platform === 'string') {
       await this.rememberAutopostStep(message);
+    }
+    if (message.type === 'progress' && message.process === 'runner_readiness' && Array.isArray(message.items)) {
+      // Готовність ПК (3.24.58): runner шле її при підключенні й коли власник відкрив картку; сторінка, відкрита пізніше, бере її з hello.
+      const state = await this.readState();
+      state.runnerReadiness = cleanRunnerReadiness(message);
+      await this.writeState(state);
     }
     if (message.type === 'progress' && message.process === 'autopost_health' && AUTOPOST_PLATFORMS.includes(String(message.platform))) {
       // Здоров'я платформи (пробна відправка, пауза середовища): лишається в стані, щоб сторінка, відкрита пізніше, одразу показала рядок.

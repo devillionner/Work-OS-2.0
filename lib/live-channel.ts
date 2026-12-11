@@ -46,13 +46,17 @@ let runnerCheckPending = false;
 let lastRunnerCheckAt = 0;
 const isHidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden';
 
-/** Просить runner один раз перевірити середовище (власник відкрив картку автопосту); у простої runner інакше мовчить. */
-export function requestRunnerCheck() {
+/**
+ * Просить runner один раз перевірити середовище (власник відкрив картку автопосту чи «Runner на цьому ПК»); у простої runner інакше мовчить.
+ * Не частіше за раз на хвилину; `force` (кнопка «Перевірити ще раз») — не частіше за раз на 10 с. Повертає, чи запит пішов.
+ */
+export function requestRunnerCheck(force = false): boolean {
   const now = Date.now();
-  if (now - lastRunnerCheckAt < 60_000) return;
+  if (now - lastRunnerCheckAt < (force ? 10_000 : 60_000)) return false;
   lastRunnerCheckAt = now;
   if (socket && socket.readyState === WebSocket.OPEN) { try { socket.send(JSON.stringify({ type: 'check_status' })); } catch { /* наступне відкриття картки спробує знову */ } }
   else runnerCheckPending = true;
+  return true;
 }
 
 function flushDeferred() {
@@ -99,6 +103,25 @@ function cleanTransfer(value: unknown): RunnerTransfer | null {
   if (!value || typeof value !== 'object') return null;
   const item = value as Record<string, unknown>;
   return { op: String(item.op || 'backup'), phase: String(item.phase || ''), text: String(item.text || ''), percent: typeof item.percent === 'number' ? item.percent : null, bytes: Number(item.bytes) || 0, total: Number(item.total) || 0, at: Number(item.at) || Date.now() };
+}
+/** Готовність ПК від runner (Windows, 3.24.58): ті самі пункти, що й install.ps1 -Check; приходить у hello і після перевірки. */
+export type ReadinessItem = { key: string; state: 'ok' | 'problem' | 'later' | 'unknown'; title: string; text: string; fix: string | null };
+export type RunnerReadiness = { at: number; items: ReadinessItem[] };
+let latestReadiness: RunnerReadiness | null = null;
+export function getRunnerReadiness(): RunnerReadiness | null { return latestReadiness; }
+const READINESS_STATES = new Set(['ok', 'problem', 'later', 'unknown']);
+function cleanReadiness(value: unknown): RunnerReadiness | null {
+  if (!value || typeof value !== 'object') return null;
+  const raw = value as Record<string, unknown>;
+  if (!Array.isArray(raw.items)) return null;
+  const items = raw.items.flatMap((entry): ReadinessItem[] => {
+    if (!entry || typeof entry !== 'object') return [];
+    const item = entry as Record<string, unknown>;
+    if (typeof item.key !== 'string' || typeof item.title !== 'string') return [];
+    const state = READINESS_STATES.has(String(item.state)) ? item.state as ReadinessItem['state'] : 'unknown';
+    return [{ key: item.key, state, title: item.title, text: String(item.text || ''), fix: typeof item.fix === 'string' && item.fix ? item.fix : null }];
+  });
+  return { at: Number(raw.at) || Date.now(), items };
 }
 export function getRunnerNotice(code: string): string | null { return runnerNotices[code] || null; }
 export function getLatestPace(platform: string): AutopostPace | null { return latestPace[platform] || null; }
@@ -232,6 +255,8 @@ function connect() {
       const clean = cleanAutopostStatus(message);
       if (clean) latestAutopostStatus = { ...latestAutopostStatus, [message.platform]: clean };
     }
+    if (message.type === 'hello') latestReadiness = cleanReadiness(message.runnerReadiness);
+    if (message.type === 'progress' && message.process === 'runner_readiness') latestReadiness = cleanReadiness(message) ?? latestReadiness;
     if (message.type === 'hello') latestTransfer = cleanTransfer(message.runnerTransfer);
     if (message.type === 'progress' && message.process === 'runner_transfer') latestTransfer = cleanTransfer(message);
     if (message.type === 'hello') {

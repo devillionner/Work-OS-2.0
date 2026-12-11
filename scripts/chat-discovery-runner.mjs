@@ -31,6 +31,7 @@ import { createSleepInhibitor } from './sleep-inhibit.mjs';
 import { createDayState, platformOfKind } from './tray-day.mjs';
 import { canaryText, canaryTitle, createHealth, helpFor, NAMES as PLATFORM_NAMES, RECHECK_MS, suspectKind } from './autopost-health.mjs';
 import { collectFingerprint, runCanary, snapshotBrowserTab } from './autopost-canary.mjs';
+import { collectReadiness } from './platform/runner-readiness.mjs';
 
 const baseUrl=(process.env.WORK_OS_URL||'').replace(/\/$/,'');
 const whatsappCdp=(process.env.WORK_OS_WHATSAPP_CDP||'').replace(/\/$/,'');
@@ -127,6 +128,25 @@ function reportBrowserFlags(){
   if(missing===null)return;
   sendLiveStatus(liveWs,{type:'progress',process:'runner_notice',code:'browser_throttling',active:missing.length>0,
     text:missing.length?'Перезапусти Opera, щоб автопост не гальмував за іншими вікнами.':''});
+}
+// Готовність ПК (3.24.58, Windows): картка «Runner на цьому ПК» показує ті самі пункти, що й install.ps1 -Check. Перевірка лише при
+// підключенні до Work OS і коли власник відкрив картку (check_status), не частіше за раз на 10 с; у простої за таймером нічого не перевіряється.
+// Поки йде задача, входи у WhatsApp і Telegram не перечитуються: береться останній відомий результат.
+const READINESS_GAP_MS=10_000;
+let readinessAt=0;
+let readinessRunning=false;
+let readinessLogins=null;
+async function publishReadiness(){
+  if(!IS_WINDOWS||readinessRunning||Date.now()-readinessAt<READINESS_GAP_MS)return;
+  if(!liveWs||liveWs.readyState!==WebSocket.OPEN)return;
+  readinessRunning=true;
+  readinessAt=Date.now();
+  try{
+    const report=await collectReadiness({mode:'runner',cdpBase:whatsappCdp,skipLogins:runnerBusyNow(),cachedLogins:readinessLogins});
+    readinessLogins=report.logins;
+    if(liveWs&&liveWs.readyState===WebSocket.OPEN)liveWs.send(JSON.stringify({type:'progress',process:'runner_readiness',at:report.at,items:report.items}));
+  }catch(error){console.warn(`Перевірка готовності ПК не вдалась: ${error instanceof Error?error.message:String(error)}`);}
+  finally{readinessRunning=false;}
 }
 function runnerVersion(){
   try{return /APP_VERSION\s*=\s*'([^']+)'/.exec(readFileSync(join(dirname(fileURLToPath(import.meta.url)),'..','lib','app-meta.ts'),'utf8'))?.[1]||'';}
@@ -1814,7 +1834,7 @@ function onLiveMessage(ws,raw){
     return;
   }
   // Власник відкрив картку автопосту: одна перевірка навіть у простої (готовність, прив'язка акаунта Telegram).
-  if(message.type==='check_status'){checkEnvironment(true);return;}
+  if(message.type==='check_status'){checkEnvironment(true);void publishReadiness();return;}
   // Версія сайту: runner, встановлений із сайту, оновлює себе, коли вона інша (і лише коли простоює).
   if(message.type==='site_info'){siteVersion=String(message.version||'').slice(0,20);void maybeSelfUpdate();return;}
   // Картка «Runner на цьому ПК»: «Зберегти для перенесення» чи «Скасувати».
@@ -1950,6 +1970,7 @@ function connectLiveChannel(){
     // Версія застосунку, з якою запущено runner; `updated` — його щойно перезапустила іконка в треї після зміни коду (раз на процес).
     ws.send(JSON.stringify({type:'runner_info',version:runnerVersion(),os:process.platform==='win32'?'windows':'linux',updated:!runnerInfoSent&&process.env.WORK_OS_RUNNER_UPDATED==='1'}));
     runnerInfoSent=true;
+    void publishReadiness();
     if(browserFlagsTimer)clearInterval(browserFlagsTimer);
     browserFlagsTimer=setInterval(()=>{if(!runnerIdle())reportBrowserFlags();},BROWSER_FLAGS_CHECK_MS);
     // Які задачі автопосту в цього runner справді в роботі: DO повертає в чергу видані раніше й невідомі нам (пішли в мертвий сокет).

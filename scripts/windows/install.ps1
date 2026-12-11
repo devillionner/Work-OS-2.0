@@ -2,12 +2,13 @@
 # Запускається з пакета runner, який вже завантажив і перевірив public/runner/install.ps1:
 #   -Site https://…   адреса Work OS (обов'язково для встановлення)
 #   -Code XXXX-XXXX   одноразовий код із «Налаштування → Сервіс → Runner на цьому ПК» (прив'язка без входу вручну)
-#   -Check            лише перевірити готовність і нічого не змінювати
+#   -Check            лише перевірити готовність і нічого не змінювати: один список «що не так → як виправити»
+#                     (ті самі пункти, що в картці «Runner на цьому ПК», scripts/platform/runner-readiness.mjs)
 #   -Remove [-Purge]  прибрати runner, автозапуск і посилання workos-runner:// (-Purge ще й профіль браузера, налаштування й стан)
 #   -NoStart          не запускати трей після встановлення
-#   -Yes              на всі питання відповідати «так» (Node, Viber Desktop, розпізнавання тексту, сон від мережі)
+#   -Yes              на всі питання відповідати «так» (Node, Viber Desktop, сон від мережі)
 # Чого бракує, ставить сам: Node (портативний, з nodejs.org з перевіркою SHA-256, без прав адміністратора), Viber Desktop (winget),
-# мову розпізнавання тексту Windows не чіпає. Наприкінці — список того, що лишилось зробити людині (QR-входи).
+# Tesseract для назв чатів Viber (у %LOCALAPPDATA%\WorkOS\ocr; мов Windows не чіпає). Наприкінці — список того, що лишилось зробити людині (QR-входи).
 # Ідемпотентно: повторний запуск оновлює файли й налаштування, токен із runner.env лишається, поки не дано новий код.
 param(
     [string]$Site = '',
@@ -35,7 +36,8 @@ $ProtocolKey = 'HKCU:\Software\Classes\workos-runner'
 $Conhost = Join-Path $env:SystemRoot 'System32\conhost.exe'
 $NodeMin = [version]'22.13.0'
 $NodeDir = Join-Path $Base 'node'
-$OcrCapability = 'Language.OCR~~~ru-RU~0.0.1.0'
+$CheckCommand = 'powershell -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\WorkOS\runner\scripts\windows\install.ps1" -Check'
+$CodeHint = 'Створи код у Work OS («Налаштування → Сервіс → Runner на цьому ПК») і виконай команду встановлення з ним у Win+X → «Термінал».'
 
 function Say([string]$text) { Write-Host $text }
 function Step([string]$text) { Write-Host ('▸ ' + $text) -ForegroundColor Cyan }
@@ -89,8 +91,12 @@ function Install-PortableNode {
 }
 
 function Get-ViberPath {
-    foreach ($candidate in @((Join-Path $env:LOCALAPPDATA 'Viber\Viber.exe'), (Join-Path $env:ProgramFiles 'Viber\Viber.exe'))) {
-        if (Test-Path -LiteralPath $candidate) { return $candidate }
+    # Ті самі місця, що шукає runner (viber-desktop.mjs, runner-readiness.mjs): winget і інсталятор з viber.com ставлять по-різному.
+    foreach ($root in @($env:LOCALAPPDATA, $env:APPDATA, $env:ProgramFiles, ${env:ProgramFiles(x86)}) | Where-Object { $_ }) {
+        foreach ($relative in @('Viber\Viber.exe', 'Programs\Viber\Viber.exe')) {
+            $candidate = Join-Path $root $relative
+            if (Test-Path -LiteralPath $candidate) { return $candidate }
+        }
     }
     return ''
 }
@@ -99,14 +105,6 @@ function Get-ViberPath {
 function Test-ViberActivated {
     $root = Join-Path $env:APPDATA 'ViberPC'
     return [bool](Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^\d{6,}$' } | Select-Object -First 1)
-}
-
-# Мови розпізнавання тексту Windows (потрібна ru-RU: нею Viber Desktop читає назви чатів). Через WinRT, як у viber-vision.ps1.
-function Get-OcrLanguages {
-    try {
-        [void][Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType = WindowsRuntime]
-        return @([Windows.Media.Ocr.OcrEngine]::AvailableRecognizerLanguages | ForEach-Object { $_.LanguageTag })
-    } catch { return @() }
 }
 
 # Хвилини до сну від мережі (0 — ніколи, -1 — невідомо). Поки ПК спить, кнопка «Запустити runner» з телефону до нього не дійде.
@@ -125,10 +123,6 @@ function Get-SmartAppControl {
     try { return [int](Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy' -Name VerifiedAndReputablePolicyState -ErrorAction Stop).VerifiedAndReputablePolicyState } catch { return -1 }
 }
 
-function Get-StandbyRunning {
-    return [bool](Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like '*runner-standby.mjs*' } | Select-Object -First 1)
-}
-
 # Інсталятор, запущений із програми в пакеті MSIX (Claude Desktop, вбудовані термінали), пише в AppData не туди: Windows перенаправляє
 # такі записи в %LOCALAPPDATA%\Packages\...\LocalCache, і автозапуск веде в порожню теку. Перевіряємо пробним файлом.
 function Test-Virtualized {
@@ -142,11 +136,6 @@ function Test-Virtualized {
         }
         return $false
     } catch { return $false } finally { Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue }
-}
-
-# Розпізнавання тексту російською є (Windows називає мову і «ru», і «ru-RU»).
-function Test-OcrRussian {
-    return [bool](@(Get-OcrLanguages) | Where-Object { $_ -like 'ru*' } | Select-Object -First 1)
 }
 
 function Get-NodeVersion([string]$node) {
@@ -223,11 +212,6 @@ function Stop-RunnerSide {
     Start-Sleep -Milliseconds 700
 }
 
-function Test-Port([int]$port) {
-    $client = New-Object Net.Sockets.TcpClient
-    try { $task = $client.ConnectAsync('127.0.0.1', $port); return ($task.Wait(800) -and $client.Connected) } catch { return $false } finally { $client.Close() }
-}
-
 function New-StartupShortcut {
     $tray = Join-Path $RunnerDir 'scripts\windows\work-os-runner-tray.ps1'
     $arguments = '--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File "' + $tray + '"'
@@ -262,42 +246,27 @@ function Set-ProtocolHandler {
 }
 
 # ── -Check ────────────────────────────────────────────────────────────────────────────────────────
+# Без Node і пакета runner перевіряти нічим: тоді лише ці два пункти. Інакше всю перевірку робить runner-readiness.mjs, і людина бачить
+# той самий список, що й картка «Runner на цьому ПК»: що в порядку, «що не так → як виправити», що можна відкласти.
 if ($Check) {
-    $problems = 0
-    Step 'Перевірка runner на цьому ПК'
     $node = Get-NodePath
     $nodeVersion = if ($node) { Get-NodeVersion $node } else { $null }
-    if ($nodeVersion -and $nodeVersion -ge $NodeMin) { Good "Node $nodeVersion ($node)" } else { Warn "потрібен Node $NodeMin або новіший"; $problems++ }
-    $browser = Get-BrowserPath
-    if ($browser) { Good "браузер: $browser" } else { Warn 'не знайдено Edge чи Chrome'; $problems++ }
-    $package = Join-Path $RunnerDir 'RUNNER-PACKAGE.json'
-    if (Test-Path -LiteralPath $package) { Good ('runner ' + (Get-Content -LiteralPath $package -Raw -Encoding UTF8 | ConvertFrom-Json).version + " у $RunnerDir") } else { Warn 'runner не встановлено'; $problems++ }
-    $values = Read-Env
-    if ($values['WORK_OS_URL']) { Good ('сайт: ' + $values['WORK_OS_URL']) } else { Warn 'у runner.env немає адреси сайту'; $problems++ }
-    if ($values['WORK_OS_EXECUTOR_TOKEN']) { Good 'токен прив''язки є' } else { Warn 'токена прив''язки немає (створіть код у Work OS і повторіть встановлення)'; $problems++ }
-    if (Test-Path -LiteralPath $ShortcutPath) { Good 'автозапуск налаштовано' } else { Warn 'автозапуску немає'; $problems++ }
-    if (Test-Path $ProtocolKey) { Good 'посилання workos-runner:// зареєстровано' } else { Warn 'посилання workos-runner:// не зареєстровано'; $problems++ }
-    if (@(Get-TrayProcesses).Count -gt 0) { Good 'трей працює' } else { Warn 'трей не запущений'; $problems++ }
-    if (Test-Port 9222) { Good 'браузер runner відповідає на порту 9222' } else { Warn 'браузер runner не відповідає на порту 9222' }
-    if (Get-StandbyRunning) { Good 'черговий працює: «Запустити runner» з телефону дійде' } else { Warn 'черговий не працює: з телефону runner не запустити (він стартує разом зі значком у треї)' }
-    $viber = Get-ViberPath
-    if (-not $viber) { Warn 'Viber Desktop не встановлено (потрібен для автопосту Viber)'; $problems++ }
-    elseif (Test-ViberActivated) { Good 'Viber Desktop встановлено й увійдено' }
-    else { Warn 'Viber Desktop встановлено, але не увійдено: відкрий його й увійди QR-кодом з телефону'; $problems++ }
-    if (Test-Path -LiteralPath (Join-Path $Base 'ocr\ukr.traineddata.gz')) { Good 'розпізнавання тексту українською для Viber (Tesseract) є' } else { Warn 'Tesseract ще не завантажений: runner скачає його сам перед першою партією Viber' }
-    $sac = Get-SmartAppControl
-    if ($sac -eq 1) { Warn 'Smart App Control увімкнено: він блокує керування Viber. Вимкни: Безпека Windows → Керування програмами та браузером → Smart App Control → Вимкнено'; $problems++ }
-    elseif ($sac -eq 2) { Warn 'Smart App Control у режимі оцінки: Windows може сам його ввімкнути, і Viber стане. Краще вимкнути: Безпека Windows → Керування програмами та браузером → Smart App Control' }
-    elseif ($sac -eq 0) { Good 'Smart App Control вимкнено' }
-    $sleep = Get-AcSleepMinutes
-    if ($sleep -eq 0) { Good 'від мережі ноутбук не засинає' } elseif ($sleep -gt 0) { Warn "від мережі ноутбук засинає через $sleep хв: поки спить, runner не працює й з телефону не запуститься" }
-    try {
-        $status = Get-Content -LiteralPath (Join-Path $StateDir 'runner-status.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-        Say ('  стан runner: {0} — {1}' -f $status.state, $status.detail)
-    } catch { Say '  стан runner: файла стану ще немає' }
-    if ($problems -gt 0) { Say ''; Say "Потребує уваги: $problems. Команду встановлення з кодом дає «Налаштування → Сервіс → Runner на цьому ПК»."; exit 1 }
-    Say ''; Say 'Усе готово.'
-    exit 0
+    $readiness = Join-Path $RunnerDir 'scripts\platform\runner-readiness.mjs'
+    $missing = @()
+    if (-not (Test-Path -LiteralPath $readiness)) { $missing += "Runner не встановлено в $RunnerDir." }
+    if (-not $nodeVersion) { $missing += "Node.js не знайдено (потрібен $NodeMin або новіший)." }
+    elseif ($nodeVersion -lt $NodeMin) { $missing += "Node $nodeVersion застарий: потрібен $NodeMin або новіший." }
+    if ($missing.Count -gt 0) {
+        Step 'Перевірка runner на цьому ПК'
+        Say ''
+        Say 'Що не так і як виправити:'
+        $index = 0
+        foreach ($line in $missing) { $index++; Say "  $index. $line" }
+        Say ('     → ' + $CodeHint + ' Вона сама поставить Node і runner.')
+        exit 1
+    }
+    & $node $readiness --check
+    exit $LASTEXITCODE
 }
 
 # ── -Remove ───────────────────────────────────────────────────────────────────────────────────────
@@ -333,25 +302,25 @@ $node = Get-NodePath
 $nodeVersion = if ($node) { Get-NodeVersion $node } else { $null }
 if (-not $nodeVersion -or $nodeVersion -lt $NodeMin) {
     Say $(if ($node) { "  Node $nodeVersion застарий (потрібен $NodeMin або новіший)." } else { '  Node.js не знайдено.' })
-    if (-not (Ask 'Поставити Node окремо для runner (з nodejs.org, без прав адміністратора)?')) { Fail "без Node $NodeMin або новішого runner не працює." }
-    try { $node = Install-PortableNode } catch { Fail ('не вдалося поставити Node: ' + $_.Exception.Message) }
+    if (-not (Ask 'Поставити Node окремо для runner (з nodejs.org, без прав адміністратора)?')) { Fail "без Node $NodeMin або новішого runner не працює. Запусти команду ще раз і погодься поставити Node." }
+    try { $node = Install-PortableNode } catch { Fail ('не вдалося поставити Node (' + $_.Exception.Message + '). Перевір інтернет і запусти команду ще раз; не допоможе — постав Node LTS з nodejs.org сам і повтори.') }
     $nodeVersion = Get-NodeVersion $node
-    if (-not $nodeVersion -or $nodeVersion -lt $NodeMin) { Fail 'Node поставився, але не запускається.' }
+    if (-not $nodeVersion -or $nodeVersion -lt $NodeMin) { Fail 'Node поставився, але не запускається. Запусти команду ще раз; не допоможе — постав Node LTS з nodejs.org сам і повтори.' }
 }
 Good "Node $nodeVersion ($node)"
 $browser = Get-BrowserPath
-if (-not $browser) { Fail 'не знайдено Edge чи Chrome. Runner працює через браузер з окремим профілем.' }
+if (-not $browser) { Fail 'не знайдено Edge чи Chrome, а runner працює через браузер з окремим профілем. Постав Microsoft Edge (microsoft.com/edge) або Google Chrome і запусти команду ще раз.' }
 Good "браузер: $browser"
 
 $source = if ($PackageDir) { (Resolve-Path -LiteralPath $PackageDir).Path } else { (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) }
-if (-not (Test-Path -LiteralPath (Join-Path $source 'scripts\chat-discovery-runner.mjs'))) { Fail 'пакет неповний: немає файлів runner.' }
+if (-not (Test-Path -LiteralPath (Join-Path $source 'scripts\chat-discovery-runner.mjs'))) { Fail ('пакет неповний: немає файлів runner. ' + $CodeHint) }
 
 Step 'Зупиняю попередній runner (якщо був) і розкладаю файли'
 New-Item -ItemType Directory -Force -Path $RunnerDir, $StateDir, $ConfigDir | Out-Null
 Stop-RunnerSide
 if ((Resolve-Path -LiteralPath $source).Path -ne (Resolve-Path -LiteralPath $RunnerDir).Path) {
     & robocopy.exe $source $RunnerDir /MIR /NFL /NDL /NJH /NJS /NP /R:2 /W:1 | Out-Null
-    if ($LASTEXITCODE -ge 8) { Fail "не вдалося скопіювати файли runner (robocopy $LASTEXITCODE)." }
+    if ($LASTEXITCODE -ge 8) { Fail "не вдалося скопіювати файли runner (robocopy $LASTEXITCODE). Закрий вікна й програми, відкриті в теці $RunnerDir, і запусти команду ще раз." }
 }
 $version = ''
 try { $version = (Get-Content -LiteralPath (Join-Path $RunnerDir 'RUNNER-PACKAGE.json') -Raw -Encoding UTF8 | ConvertFrom-Json).version } catch { }
@@ -370,9 +339,9 @@ if ($Code) {
     } catch {
         $detail = ''
         try { $detail = ($_.ErrorDetails.Message | ConvertFrom-Json).error } catch { }
-        Fail ($(if ($detail) { $detail } else { 'не вдалося зв''язатися з Work OS: ' + $_.Exception.Message }))
+        Fail ($(if ($detail) { $detail + ' Створи новий код у Work OS і запусти команду з ним.' } else { 'не вдалося зв''язатися з Work OS (' + $_.Exception.Message + '). Перевір інтернет і запусти команду ще раз; код діє 15 хвилин.' }))
     }
-    if (-not $reply.token) { Fail 'Work OS не повернув токен прив''язки.' }
+    if (-not $reply.token) { Fail 'Work OS не повернув токен прив''язки. Створи новий код у Work OS і запусти команду з ним.' }
     $values['WORK_OS_EXECUTOR_TOKEN'] = $reply.token
     Good 'код прийнято, токен записано (тільки для вашого облікового запису Windows)'
 } elseif ($values['WORK_OS_EXECUTOR_TOKEN']) {
@@ -437,5 +406,7 @@ if (-not $viber) { $todo++; Say "  $todo. Постав Viber Desktop і увій
 if ((Get-SmartAppControl) -in 1, 2) { $todo++; Say "  $todo. Вимкни Smart App Control (Безпека Windows → Керування програмами та браузером → Smart App Control → Вимкнено): інакше Windows блокує керування Viber." }
 if ($todo -eq 0) { Say '  нічого: входи збережені, runner підключиться сам.' }
 Say ''
-Say 'Перевірити все одним кроком: та сама команда з -Check замість -Code.'
+Say 'Коли все зробиш, перевір готовність одним кроком: у Work OS «Налаштування → Сервіс → Runner на цьому ПК» → «Перевірити ще раз»,'
+Say 'або тут, у Терміналі:'
+Say ('  ' + $CheckCommand)
 exit 0
