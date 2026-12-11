@@ -75,10 +75,13 @@ export function ViberAutopostCard({ material, plan, onLoadPlan, progress, attent
       startSlot={<PaceSegment platform="viber" value={perHour} onChange={setPerHour} />}
       readiness={readiness}
       settingsTitle="Налаштування Viber на ПК"
+      // Підказка розгортається сама лише тоді, коли runner повідомив про конкретну проблему з Viber; поки стан ще не прийшов
+      // чи все готово, вона згорнута.
+      settingsOpen={!runnerOffline && blocked}
       settingsHelp={(
         <ol className="m-0 flex flex-col gap-1.5 pl-5">
           <li>На ПК встановлено Viber Desktop, і ти в нього увійшов (QR-код з телефону). Запускати Viber не треба: runner відкриває його сам у фоні (згорнутим, під іншими вікнами) і не забирає фокус, тож грі чи роботі він не заважає.</li>
-          <li>У Windows є розпізнавання тексту російською (ним Work OS читає назви чатів; українського у Windows немає). Інсталятор runner ставить його сам.</li>
+          <li>Назву чату Work OS перевіряє сам: читає шапку Viber українською й англійською. Усе потрібне для цього runner завантажує сам, у Windows нічого ставити не треба.</li>
           <li>Чати відкриваються лише за посиланням-запрошенням: заблокований чат іде в архів «Забанено», недійсне посилання — «Чат не існує».</li>
           <li>Що піде в чати, обираєш у блоці «Що піде в чати»: оголошення з Бібліотеки (з їхніми фото; вибір спільний з WhatsApp і Telegram) або власний текст і фото, які спільні з WhatsApp. Оголошення без фото йде лише текстом.</li>
         </ol>
