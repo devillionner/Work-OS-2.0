@@ -31,6 +31,7 @@ import { ReadyGroups, type RowExtra } from '@/components/views/platforms/ready-g
 import { DiscoveryPanel } from '@/components/views/platforms/discovery-panel';
 import { JoinSections } from '@/components/views/platforms/join-sections';
 import { ViberNewChats, isUntriagedViberChat } from '@/components/views/platforms/viber-new-chats';
+import { JoinBlocksList } from '@/components/views/platforms/join-blocks';
 import { DuplicatesPanel } from '@/components/views/platforms/duplicates-panel';
 import { PlatformOverview } from '@/components/views/platforms/overview';
 import { ProfilePanel, type ChatWithProfile } from '@/components/views/platforms/profile-panel';
@@ -263,6 +264,8 @@ export default function PlatformsView() {
   const viberSplit = platform === 'viber' && queue === 'to_join';
   const viberNew = viberSplit && data ? data.chats.filter((chat) => isUntriagedViberChat(chat) && !triaged.has(chat.id)) : [];
   const listChats = viberSplit && data ? data.chats.filter((chat) => !isUntriagedViberChat(chat)) : (data?.chats ?? []);
+  // WhatsApp і Viber «Для приєднання» блоками по 30 (Telegram — у JoinSections): уся черга, без пошуку й сторінок.
+  const blockQueue = (platform === 'whatsapp' || platform === 'viber') && queue === 'to_join' && !p.search && p.offset === 0;
   // Архівація з причиною: той самий запит і ті самі 8 с на «Скасувати» для вікна причин і для меню рядка розбору.
   const archiveWithReason = (chat: Chat, reason: string, light = false) => p.act(chat, chat.status === 'to_join' && reason === JOIN_FAILED_REASON ? 'failed' : 'archive', { reason }, { action: 'restore', label: `В архів: ${reason.toLowerCase()}. Можна скасувати протягом 8 секунд.`, ...(chat.platform === 'telegram' && chat.status === 'to_join' && chat.telegramAccountId === null ? { extra: { toPool: true } } : {}) }, { light });
   // Розбір «Нових чатів»: рядок зникає одразу, запити йдуть у фоні по черзі (дії сторінки виконуються по одній),
@@ -354,17 +357,20 @@ export default function PlatformsView() {
       ) : !data && (p.loading || p.switchingList) ? (
         <div aria-busy="true" className="flex flex-col gap-2">{[0, 1, 2, 3].map((item) => <Ghost key={item} className="h-24 rounded-inner" />)}</div>
       ) : data && joinSplit ? (
-        <JoinSections day={businessDate(Math.floor(p.clock / 1000))} candidates={data.candidates ?? []} pool={triaged.size ? data.chats.filter((chat) => !triaged.has(chat.id)) : data.chats} counts={data.sections ?? { queue: 0, pool: 0 }} poolTotal={Math.max(0, data.total - triaged.size)} searching={p.search.trim() !== ''} renderRow={renderRow} onShowMore={p.showMoreNewChats} account={p.activeAccount} breakSeconds={p.breakSeconds} busy={p.busy !== null} onStartBreak={(id, minutes) => void p.accountAction('start_break', id, { minutes })} />
+        <JoinSections day={businessDate(Math.floor(p.clock / 1000))} clock={p.clock} candidates={data.candidates ?? []} pool={triaged.size ? data.chats.filter((chat) => !triaged.has(chat.id)) : data.chats} counts={data.sections ?? { queue: 0, pool: 0 }} poolTotal={Math.max(0, data.total - triaged.size)} searching={p.search.trim() !== ''} renderRow={renderRow} onShowMore={p.showMoreNewChats} account={p.activeAccount} breakSeconds={p.breakSeconds} busy={p.busy !== null} onStartBreak={(id, minutes) => void p.accountAction('start_break', id, { minutes })} />
       ) : data && (listChats.length || viberNew.length) ? (
         <>
           {viberNew.length ? <ViberNewChats chats={viberNew} renderRow={renderRow} /> : null}
           {viberNew.length && listChats.length ? <h3 className="m-0 pt-2 text-[15px] font-medium">Черга приєднання</h3> : null}
-          {!listChats.length ? null : queue === 'ready' ? <ReadyGroups chats={data.chats} clock={p.clock} plan={groupedPlan} complete={groupedComplete} renderRow={(chat, extra) => renderRow(chat, undefined, extra)} onOpenSection={groupedPlan ? (id) => { setZone('autopost'); choosePhoneSection('autopost'); setFocusSection({ id, key: Date.now() }); } : undefined} /> : (
+          {!listChats.length ? null : blockQueue && data ? (
+            // Список приходить від нових до старих, блоки ж набираються в порядку додавання.
+            <JoinBlocksList scope={platform} chats={[...listChats].reverse()} complete={data.chats.length >= data.total} renderRow={(chat, extra) => renderRow(chat, undefined, extra)} clock={p.clock} />
+          ) : queue === 'ready' ? <ReadyGroups chats={data.chats} clock={p.clock} plan={groupedPlan} complete={groupedComplete} renderRow={(chat, extra) => renderRow(chat, undefined, extra)} onOpenSection={groupedPlan ? (id) => { setZone('autopost'); choosePhoneSection('autopost'); setFocusSection({ id, key: Date.now() }); } : undefined} /> : (
             <ul className="m-0 flex list-none flex-col gap-2 p-0">
               <DuplicateRows items={listChats.map((chat) => ({ value: chat, id: chat.id, dup: chat.dup }))} renderItem={(chat, note) => renderRow(chat, undefined, note ? { note } : undefined)} />
             </ul>
           )}
-          {data.total > PAGE && !groupedComplete ? (
+          {data.total > PAGE && !groupedComplete && !blockQueue ? (
             <div className="flex items-center justify-between gap-3">
               <Button variant="outline" size="sm" disabled={p.offset === 0} onClick={() => p.setOffset(Math.max(0, p.offset - PAGE))}>Назад</Button>
               <span className="font-mono text-xs text-ink-2">{p.offset + 1}–{Math.min(p.offset + PAGE, data.total)} із {data.total}</span>
