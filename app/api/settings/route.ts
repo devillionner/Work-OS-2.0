@@ -5,15 +5,26 @@ import { canonicalDirections } from '@/lib/directions';
 import { goalVersionStatement } from '@/lib/goals';
 import { readJsonObject, sameOrigin } from '@/lib/http-json';
 import { applyDailyGoals } from '@/lib/publication-goal';
+import { JOIN_BLOCKS_MAX_BYTES, joinBlocksKey, parseJoinBlocks, parseJoinBlocksScope } from '@/lib/join-blocks';
 
 const ALLOWED = new Set(['focus_directions', 'daily_booking_goal', 'monthly_booking_goal', 'enabled_platforms', 'target_publication_rate', 'target_response_rate', 'target_booking_rate', 'target_completion_rate']);
 const RATE_KEYS = new Set(['target_publication_rate','target_response_rate','target_booking_rate','target_completion_rate']);
 const PLATFORMS = new Set(['telegram', 'whatsapp', 'viber', 'facebook']);
 const REQUEST_MAX_BYTES = 16 * 1024;
 
-export async function GET(): Promise<Response> {
+export async function GET(request: Request): Promise<Response> {
   const user = await getCurrentUser();
   if (!user) return Response.json({ error: 'Потрібно увійти.' }, { status: 401 });
+  // Блоки черги приєднання (по 30) однієї черги: один рядок за первинним ключем (user_id, setting_key).
+  const joinScope = new URL(request.url).searchParams.get('joinBlocks');
+  if (joinScope !== null) {
+    const scope = parseJoinBlocksScope(joinScope);
+    if (!scope) return Response.json({ error: 'Невідома черга.' }, { status: 400 });
+    const row = await env.DB.prepare('SELECT value_json FROM user_settings WHERE user_id=?1 AND setting_key=?2').bind(user.id, joinBlocksKey(scope)).first<{ value_json: string }>();
+    let joinBlocks = null;
+    try { joinBlocks = row ? parseJoinBlocks(JSON.parse(row.value_json)) : null; } catch { joinBlocks = null; }
+    return Response.json({ joinBlocks }, { headers: { 'Cache-Control': 'no-store' } });
+  }
   const result = await env.DB.prepare(`SELECT setting_key,value_json FROM user_settings WHERE user_id=?1 AND setting_key IN ('focus_directions','daily_booking_goal','monthly_booking_goal','enabled_platforms','target_publication_rate','target_response_rate','target_booking_rate','target_completion_rate')`).bind(user.id).all<{ setting_key: string; value_json: string }>();
   const settings: Record<string, unknown> = {};
   for (const row of result.results) { try { settings[row.setting_key] = JSON.parse(row.value_json); } catch { /* ignore malformed legacy setting */ } }
@@ -24,9 +35,21 @@ export async function POST(request: Request): Promise<Response> {
   const user = await getCurrentUser();
   if (!user) return Response.json({ error: 'Потрібно увійти.' }, { status: 401 });
   if (!sameOrigin(request)) return Response.json({ error: 'Недійсний запит.' }, { status: 403 });
-  const parsed = await readJsonObject(request, REQUEST_MAX_BYTES);
+  const parsed = await readJsonObject(request, JOIN_BLOCKS_MAX_BYTES);
   if (parsed instanceof Response) return parsed;
-  const body = parsed as { settings?: unknown };
+  const body = parsed as { settings?: unknown; joinBlocks?: unknown };
+  // Склад блоків черги приєднання: окремий запис без решти налаштувань (до 400 чатів черги не вміщаються в 16 КБ).
+  if (body.joinBlocks !== undefined) {
+    const input = body.joinBlocks as { scope?: unknown; value?: unknown } | null;
+    const scope = input && typeof input === 'object' ? parseJoinBlocksScope(input.scope) : null;
+    const value = input && typeof input === 'object' ? parseJoinBlocks(input.value) : null;
+    if (!scope || !value) return Response.json({ error: 'Некоректні блоки черги.' }, { status: 400 });
+    await env.DB.prepare(`INSERT INTO user_settings (user_id,setting_key,value_json,source_import_id,updated_at) VALUES (?1,?2,?3,NULL,?4)
+      ON CONFLICT(user_id,setting_key) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at`)
+      .bind(user.id, joinBlocksKey(scope), JSON.stringify(value), Math.floor(Date.now() / 1000)).run();
+    return Response.json({ ok: true });
+  }
+  if (JSON.stringify(parsed).length > REQUEST_MAX_BYTES) return Response.json({ error: 'Запит завеликий.' }, { status: 413 });
   if (!body.settings || typeof body.settings !== 'object' || Array.isArray(body.settings)) return Response.json({ error: 'Некоректні налаштування.' }, { status: 400 });
   // daily_goals — денні цілі оголошень, нових чатів і відгуків; вони живуть у тому самому рядку розкладу цілей, що й раніше.
   const { daily_goals: dailyGoals, ...regular } = body.settings as Record<string, unknown>;

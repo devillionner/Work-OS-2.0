@@ -552,7 +552,9 @@ export function usePlatforms({ enabledPlatforms, syncRevision, businessDate, act
       if (controller.signal.aborted || requestNumber !== loadNumber.current) return;
       if (!response.ok) throw new Error(body.error || 'Не вдалося завантажити чати.');
       if (sliceFrom > 0 && cached) { body.chats = [...cached.chats, ...body.chats]; body.candidates = cached.candidates; body.offset = cached.offset; }
-      if (queue === 'ready' && offset === 0 && !search && profileFilter === 'all' && (platform === 'viber' || platform === 'whatsapp' || platform === 'telegram')) {
+      // «Для приєднання» WhatsApp і Viber ділиться на блоки по 30 з усієї черги, тож її теж дочитуємо одразу.
+      const wholeJoinQueue = queue === 'to_join' && offset === 0 && !search && (platform === 'viber' || platform === 'whatsapp');
+      if (wholeJoinQueue || (queue === 'ready' && offset === 0 && !search && profileFilter === 'all' && (platform === 'viber' || platform === 'whatsapp' || platform === 'telegram'))) {
         // Групи «Для публікації» (готові, рішення, правила…) складаються з усіх чатів черги, тож решту сторінок дочитуємо одразу.
         const pageSize = body.chats.length;
         for (let from = pageSize; pageSize > 0 && from < body.total && from < GROUPED_QUEUE_MAX; from += pageSize) {
@@ -562,7 +564,7 @@ export function usePlatforms({ enabledPlatforms, syncRevision, businessDate, act
           body.chats = [...body.chats, ...page.chats];
         }
         if (controller.signal.aborted || requestNumber !== loadNumber.current) return;
-        loadAutopostPlan();
+        if (!wholeJoinQueue) loadAutopostPlan();
       }
       const next = { ...body, requestKey };
       viewCache.current.set(requestKey, next); setCacheState((current) => ({ ...current, [requestKey]: next })); setData(next); hasLoadedData.current = true;

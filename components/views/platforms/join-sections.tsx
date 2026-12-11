@@ -10,21 +10,19 @@ import { useToast } from '@/components/ui/toast';
 import type { Chat, JoinSections as JoinCounts } from '@/components/views/platforms/use-platforms';
 import { DuplicateRows } from '@/components/views/platforms/duplicate-frame';
 import type { TelegramAccount } from '@/components/views/platforms/telegram-accounts';
+import { JoinBlocksList, copyBlocks } from '@/components/views/platforms/join-blocks';
 
 const PARTY = 5;
 /** Скільки чатів черги видно повними картками: та сама п'ятірка, з якою працюють до перерви. Решта — компактними рядками під згорткою. */
 const TOP = 5;
-
-/** Блоки по 5 рядків через порожній рядок: так посилання зручно вставляти в Telegram партіями. */
-export function copyBlocks(lines: readonly string[]): string {
-  const blocks: string[] = [];
-  for (let index = 0; index < lines.length; index += PARTY) blocks.push(lines.slice(index, index + PARTY).join('\n'));
-  return blocks.join('\n\n');
-}
+/** Скільки чатів черги акаунта віддає /api/chats (JOIN_QUEUE_MAX): довша черга завантажена не вся. */
+const JOIN_QUEUE_LIMIT = 200;
 
 type Props = {
   /** Поточна доба за Києвом: з новим днем партії знову повні (по 5). */
   day: string;
+  /** Годинник сторінки (мс) для підписів блоків черги. */
+  clock: number;
   /** Черга вибраного акаунта (відібрані кнопкою «+»). */
   candidates: Chat[];
   /** Уже завантажені «Нові чати». */
@@ -82,11 +80,13 @@ function JoinPace({ account, breakSeconds, busy, onStartBreak }: { account: Tele
  * Telegram «Для приєднання» за Prototype Checker: угорі черга потенційного додавання вибраного акаунта (з неї приєднуються),
  * нижче всі нові чати партіями по 5 з кнопкою «+ У чергу». Копіювання черги: лише посилання або назви + посилання.
  */
-export function JoinSections({ day, candidates, pool, counts, poolTotal, searching, renderRow, onShowMore, account, breakSeconds = 0, busy = false, onStartBreak }: Props) {
+export function JoinSections({ day, clock, candidates, pool, counts, poolTotal, searching, renderRow, onShowMore, account, breakSeconds = 0, busy = false, onStartBreak }: Props) {
   const toast = useToast();
   const [open, setOpen] = useState(false);
   const restId = useId();
   const restRef = useRef<HTMLDivElement>(null);
+  // Черга акаунта блоками по 30 (поза пошуком): склад блоку закріплений, копіювання — лише свого блоку.
+  const blocked = !searching && Boolean(account) && candidates.length > 0;
   const top = candidates.slice(0, TOP);
   const rest = candidates.slice(TOP);
   // Під час пошуку решта черги розгорнута сама: знайдений чат не має ховатися під згорткою.
@@ -145,7 +145,7 @@ export function JoinSections({ day, candidates, pool, counts, poolTotal, searchi
             <h3 id="join-queue-title" className="m-0 text-[15px] font-medium">Черга приєднання</h3>
             <span className="font-mono text-xs text-ink-2">{candidates.length} з {counts.queue}</span>
           </div>
-          {candidates.length ? (
+          {candidates.length && !blocked ? (
             <div className="flex items-center gap-1.5">
               <Button variant="outline" size="sm" title="Скопіювати посилання черги блоками по 5" onClick={() => void copyQueue(false)}><Copy aria-hidden="true" strokeWidth={1.5} />Посилання</Button>
               <Button variant="ghost" size="sm" title="Скопіювати назви й посилання черги блоками по 5" onClick={() => void copyQueue(true)}>Назви + посилання</Button>
@@ -153,7 +153,9 @@ export function JoinSections({ day, candidates, pool, counts, poolTotal, searchi
           ) : null}
         </div>
         {account ? <JoinPace account={account} breakSeconds={breakSeconds} busy={busy} onStartBreak={onStartBreak} /> : null}
-        {candidates.length ? (
+        {blocked && account ? (
+          <JoinBlocksList scope={`telegram:${account.id}`} chats={candidates} complete={candidates.length >= counts.queue && candidates.length < JOIN_QUEUE_LIMIT} renderRow={(chat, extra) => renderRow(chat, 'queue', extra)} clock={clock} />
+        ) : candidates.length ? (
           <>
             {rest.length && !searching ? <h4 className="m-0 px-1 pt-1 text-xs font-normal text-ink-2">Наступні <span className="font-mono tabular-nums text-ink">{top.length}</span></h4> : null}
             <ul className="m-0 flex list-none flex-col gap-2 p-0"><DuplicateRows items={top.map((chat) => ({ value: chat, id: chat.id, dup: chat.dup }))} renderItem={(chat, note) => renderRow(chat, 'queue', note ? { note } : undefined)} /></ul>
