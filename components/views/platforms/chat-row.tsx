@@ -170,8 +170,10 @@ export function ChatRow({ chat, queue, section, clock, busy, lastOpened, account
       <li className="flex items-center gap-3 py-1.5 pl-1">
         <span className="w-6 shrink-0 text-right font-mono text-[11px] tabular-nums text-ink-3">{compact}</span>
         <div className="min-w-0 flex-1">
-          <p className="m-0 truncate text-sm" title={chat.name}>{chat.name}</p>
-          <button type="button" className="-mb-1 max-w-full truncate pb-1 text-left font-mono text-[11px] text-ink-2 underline-offset-4 hover:underline" title={chat.link} aria-label={`Відкрити чат: ${chat.link}`} onClick={() => onOpen(chat)}>{compactChatLink(chat.link)}</button>
+          <button type="button" className="group -my-1 block w-full py-1 text-left" title={chat.link} aria-label={`Відкрити чат «${chat.name}»`} onClick={() => onOpen(chat)}>
+            <span className="block truncate text-sm underline-offset-4 group-hover:underline">{chat.name}</span>
+            <span className="block truncate font-mono text-[11px] text-ink-2">{compactChatLink(chat.link)}</span>
+          </button>
           {note ? <p className="m-0 truncate text-xs text-ink-2">{note}</p> : null}
         </div>
         {menu}
@@ -183,8 +185,10 @@ export function ChatRow({ chat, queue, section, clock, busy, lastOpened, account
     <li className={cn('cv-auto flex flex-col gap-2 rounded-inner border px-4 py-3 transition-colors', chat.publishedToday ? 'border-line opacity-70' : 'border-line bg-sunken')}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
-          <p className="m-0 truncate text-sm font-medium" title={chat.name}>{chat.name}</p>
-          <button type="button" className="-mb-2 -mt-5 max-w-full truncate pb-2 pt-5 text-left font-mono text-[11px] text-ink-2 underline-offset-4 hover:underline" title={chat.link} aria-label={`Відкрити чат: ${chat.link}`} onClick={() => onOpen(chat)}>{compactChatLink(chat.link)}</button>
+          <button type="button" className="group -my-2 block w-full py-2 text-left" title={chat.link} aria-label={`Відкрити чат «${chat.name}»`} onClick={() => onOpen(chat)}>
+            <span className="block truncate text-sm font-medium underline-offset-4 group-hover:underline">{chat.name}</span>
+            <span className="block truncate font-mono text-[11px] text-ink-2">{compactChatLink(chat.link)}</span>
+          </button>
         </div>
         {menu}
       </div>
