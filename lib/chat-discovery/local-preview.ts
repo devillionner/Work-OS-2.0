@@ -8,6 +8,7 @@ import {
   type DiscoveryDecision,
 } from './domain.ts';
 import { applyDiscoveryInspection } from './inspection.ts';
+import { isHardNoise } from './run-state.ts';
 import {
   extractInviteRecords,
   type DiscoveryPlatform,
@@ -33,7 +34,9 @@ export type LocalDiscoveryPreview=DiscoveryCandidate&{
 export async function previewTelegramDiscoveryText(
   db:D1Database,
   userId:string,
-  input:{text?:unknown;sourceUrl?:unknown;sourceTitle?:unknown;query?:unknown;seedLabel?:unknown;context?:unknown;knownLinks?:unknown;minMembers?:unknown},
+  input:{text?:unknown;sourceUrl?:unknown;sourceTitle?:unknown;query?:unknown;seedLabel?:unknown;context?:unknown;knownLinks?:unknown;minMembers?:unknown;
+    /** Owner DO run: WhatsApp and Viber (ROADMAP 1e). Any other caller keeps WhatsApp only. */
+    withViber?:boolean},
   now:number,
 ){
   const text=boundedText(input.text,48_000);
@@ -47,14 +50,16 @@ export async function previewTelegramDiscoveryText(
   // Must match extractInviteRecords' own gate exactly (public-web.ts) — a stricter local copy
   // requiring a trailing "/" silently dropped messages with a bare "chat.whatsapp.com" (e.g. a
   // link cut off right at the domain) that extractInviteRecords would otherwise have found.
-  const containsInvite=/chat\.whatsapp\.com/iu.test(normalized);
+  // Viber links ride along since ROADMAP 1e (2026-12-11): the same gate as extractInviteRecords for both platforms.
+  const platforms:DiscoveryPlatform[]=input.withViber===true?['whatsapp','viber']:['whatsapp'];
+  const containsInvite=(input.withViber===true?/chat\.whatsapp\.com|invite\.viber\.com|chats\.viber\.com|vb\.me/iu:/chat\.whatsapp\.com/iu).test(normalized);
   if(containsInvite&&(!sourceTitle||!isTelegramUrl(sourceUrl))){
-    throw new DiscoveryError('Для Telegram-скану з WhatsApp invite потрібні назва чату та коректне посилання на Telegram-джерело.');
+    throw new DiscoveryError('Для Telegram-скану із запрошеннями потрібні назва чату та коректне посилання на Telegram-джерело.');
   }
   // 'telegram_scanned' (not 'telegram_global'): sourceTitle here is the real title of the Telegram
   // group the runner opened and scanned, not a search-engine snippet — it counts as factual evidence
   // of the group's Ukrainian identity even when the specific invite message doesn't repeat it.
-  const records=containsInvite?extractInviteRecords(normalized,['whatsapp'],{
+  const records=containsInvite?extractInviteRecords(normalized,platforms,{
     kind:'telegram_scanned',sourceUrl,sourceTitle,query,seedLabel,seedKind:'telegram_chat',context,
   }):[];
   const preview=await prepareLocalPreviews(db,userId,records,{
@@ -294,6 +299,35 @@ export async function confirmLocalDiscoveryPreview(
     if(chat)return {chatId:chat.id,existing:true,workflowStatus:chat.workflow_status};
   }
   return handoffConfirmedLocalCandidate(db,userId,candidate.id,Number(candidate.version),now,input.preflight,minMembers);
+}
+
+/**
+ * ROADMAP 1e (owner decision 2026-12-11, variant A): Viber links found by the Telegram crawl are never checked
+ * by the runner (no `viber_native` tasks). Each one becomes a Viber chat in «Для приєднання» straight away,
+ * marked «з пошуку, не розібрано» by its discovery candidate's decision 'review'; the operator puts it in the
+ * queue (decision 'target', lib/chats/viber-triage.ts) or archives it, one by one. Autopost never takes a
+ * chat whose decision is not 'target', so nothing found here is posted to before that.
+ * Same writes as «Підтвердити» for one result (confirmLocalDiscoveryPreview): unique link keys, no scans.
+ */
+export async function importViberDiscoveryPreviews(
+  db:D1Database,userId:string,previews:readonly LocalDiscoveryPreview[],now:number,
+):Promise<{imported:number;existing:number;skipped:number}>{
+  let imported=0,existing=0,skipped=0;
+  for(const preview of previews.slice(0,20)){
+    // A confirmed topic mismatch (church groups, castings…) is noise here as much as in the WhatsApp run.
+    if(preview.platform!=='viber'||preview.decision==='rejected'||isHardNoise(preview)){skipped++;continue;}
+    try{
+      const result=await confirmLocalDiscoveryPreview(db,userId,{
+        platform:'viber',link:preview.link,name:preview.name,sources:preview.sources,minMembers:700,
+      },now);
+      if(result.existing)existing++;else imported++;
+    }catch(error){
+      // An earlier rejection of the same link stays a rejection; anything else waits for the next crawl.
+      if(!(error instanceof DiscoveryError))console.warn('Viber discovery import failed',error instanceof Error?error.name:'unknown');
+      skipped++;
+    }
+  }
+  return {imported,existing,skipped};
 }
 
 async function handoffConfirmedLocalCandidate(

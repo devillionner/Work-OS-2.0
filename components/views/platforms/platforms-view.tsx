@@ -30,6 +30,7 @@ import { DuplicateActionsProvider, DuplicateRows } from '@/components/views/plat
 import { ReadyGroups, type RowExtra } from '@/components/views/platforms/ready-groups';
 import { DiscoveryPanel } from '@/components/views/platforms/discovery-panel';
 import { JoinSections } from '@/components/views/platforms/join-sections';
+import { ViberNewChats, isUntriagedViberChat } from '@/components/views/platforms/viber-new-chats';
 import { DuplicatesPanel } from '@/components/views/platforms/duplicates-panel';
 import { PlatformOverview } from '@/components/views/platforms/overview';
 import { ProfilePanel, type ChatWithProfile } from '@/components/views/platforms/profile-panel';
@@ -256,12 +257,16 @@ export default function PlatformsView() {
     </Surface>
   ) : null;
 
+  const [triaged, setTriaged] = useState<ReadonlySet<string>>(() => new Set());
   const joinSplit = platform === 'telegram' && queue === 'to_join' && data?.candidates !== undefined;
+  // Viber «Для приєднання» (ROADMAP 1e): нерозібрані чати з автопошуку — окремим блоком розбору над звичайним списком.
+  const viberSplit = platform === 'viber' && queue === 'to_join';
+  const viberNew = viberSplit && data ? data.chats.filter((chat) => isUntriagedViberChat(chat) && !triaged.has(chat.id)) : [];
+  const listChats = viberSplit && data ? data.chats.filter((chat) => !isUntriagedViberChat(chat)) : (data?.chats ?? []);
   // Архівація з причиною: той самий запит і ті самі 8 с на «Скасувати» для вікна причин і для меню рядка розбору.
   const archiveWithReason = (chat: Chat, reason: string, light = false) => p.act(chat, chat.status === 'to_join' && reason === JOIN_FAILED_REASON ? 'failed' : 'archive', { reason }, { action: 'restore', label: `В архів: ${reason.toLowerCase()}. Можна скасувати протягом 8 секунд.`, ...(chat.platform === 'telegram' && chat.status === 'to_join' && chat.telegramAccountId === null ? { extra: { toPool: true } } : {}) }, { light });
   // Розбір «Нових чатів»: рядок зникає одразу, запити йдуть у фоні по черзі (дії сторінки виконуються по одній),
   // кнопки інших рядків не блокуються. Після відповіді список уже перечитано; при помилці рядок повертається.
-  const [triaged, setTriaged] = useState<ReadonlySet<string>>(() => new Set());
   const [customArchive, setCustomArchive] = useState<Chat | null>(null);
   const triageChain = useRef<Promise<unknown>>(Promise.resolve());
   const triage = (chat: Chat, run: () => Promise<{ ok: boolean; error?: string }>) => {
@@ -308,7 +313,7 @@ export default function PlatformsView() {
     <div className="flex min-w-0 flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="action" size="sm" disabled={p.busy !== null} onClick={() => setBulkOpen(true)}><Plus aria-hidden="true" strokeWidth={1.5} />Додати чати</Button>
-        {platform === 'whatsapp' ? <Button variant="outline" size="sm" disabled={p.busy !== null} title="Автопошук WhatsApp-груп за запрошеннями в публічних Telegram-групах" onClick={() => setDiscoveryOpen(true)}><Search aria-hidden="true" strokeWidth={1.5} />Знайти чати</Button> : null}
+        {platform === 'whatsapp' || platform === 'viber' ? <Button variant="outline" size="sm" disabled={p.busy !== null} title={platform === 'viber' ? 'Автопошук Viber-груп за посиланнями в публічних Telegram-групах' : 'Автопошук WhatsApp-груп за запрошеннями в публічних Telegram-групах'} onClick={() => setDiscoveryOpen(true)}><Search aria-hidden="true" strokeWidth={1.5} />Знайти чати</Button> : null}
         <Button variant="ghost" size="sm" disabled={p.busy !== null || (platform === 'telegram' && !p.accountId)} onClick={() => setDuplicatesOpen(true)}>Дублікати</Button>
       </div>
       <fieldset className="m-0 flex flex-wrap gap-1.5 border-0 p-0">
@@ -350,11 +355,13 @@ export default function PlatformsView() {
         <div aria-busy="true" className="flex flex-col gap-2">{[0, 1, 2, 3].map((item) => <Ghost key={item} className="h-24 rounded-inner" />)}</div>
       ) : data && joinSplit ? (
         <JoinSections day={businessDate(Math.floor(p.clock / 1000))} candidates={data.candidates ?? []} pool={triaged.size ? data.chats.filter((chat) => !triaged.has(chat.id)) : data.chats} counts={data.sections ?? { queue: 0, pool: 0 }} poolTotal={Math.max(0, data.total - triaged.size)} searching={p.search.trim() !== ''} renderRow={renderRow} onShowMore={p.showMoreNewChats} account={p.activeAccount} breakSeconds={p.breakSeconds} busy={p.busy !== null} onStartBreak={(id, minutes) => void p.accountAction('start_break', id, { minutes })} />
-      ) : data?.chats.length ? (
+      ) : data && (listChats.length || viberNew.length) ? (
         <>
-          {queue === 'ready' ? <ReadyGroups chats={data.chats} clock={p.clock} plan={groupedPlan} complete={groupedComplete} renderRow={(chat, extra) => renderRow(chat, undefined, extra)} onOpenSection={groupedPlan ? (id) => { setZone('autopost'); choosePhoneSection('autopost'); setFocusSection({ id, key: Date.now() }); } : undefined} /> : (
+          {viberNew.length ? <ViberNewChats chats={viberNew} renderRow={renderRow} /> : null}
+          {viberNew.length && listChats.length ? <h3 className="m-0 pt-2 text-[15px] font-medium">Черга приєднання</h3> : null}
+          {!listChats.length ? null : queue === 'ready' ? <ReadyGroups chats={data.chats} clock={p.clock} plan={groupedPlan} complete={groupedComplete} renderRow={(chat, extra) => renderRow(chat, undefined, extra)} onOpenSection={groupedPlan ? (id) => { setZone('autopost'); choosePhoneSection('autopost'); setFocusSection({ id, key: Date.now() }); } : undefined} /> : (
             <ul className="m-0 flex list-none flex-col gap-2 p-0">
-              <DuplicateRows items={data.chats.map((chat) => ({ value: chat, id: chat.id, dup: chat.dup }))} renderItem={(chat, note) => renderRow(chat, undefined, note ? { note } : undefined)} />
+              <DuplicateRows items={listChats.map((chat) => ({ value: chat, id: chat.id, dup: chat.dup }))} renderItem={(chat, note) => renderRow(chat, undefined, note ? { note } : undefined)} />
             </ul>
           )}
           {data.total > PAGE && !groupedComplete ? (
@@ -411,7 +418,7 @@ export default function PlatformsView() {
       )}
 
       <BulkPanel open={bulkOpen} onClose={() => setBulkOpen(false)} onAdded={(result) => { p.addedChats(result); }} enabledPlatforms={snapshot.enabledPlatforms} />
-      <DiscoveryPanel open={discoveryOpen} onClose={() => setDiscoveryOpen(false)} onImported={(next) => p.importedDiscoveryChat(next as 'whatsapp' | 'viber')} />
+      <DiscoveryPanel open={discoveryOpen} platform={platform === 'viber' ? 'viber' : 'whatsapp'} onClose={() => setDiscoveryOpen(false)} onImported={(next) => p.importedDiscoveryChat(next as 'whatsapp' | 'viber')} />
       <DuplicatesPanel open={duplicatesOpen} onClose={() => setDuplicatesOpen(false)} />
       <ProfilePanel open={profileChat !== null} chat={profileSource} onClose={() => setProfileChat(null)} onSaved={() => { p.savedProfile(); setProfileChat(null); }} onOpenChat={() => { if (profileChat) p.openChat(profileChat); }} />
       <ChatHistoryPanel open={historyChat !== null} chat={historyChat ? { id: historyChat.id, name: historyChat.name, link: historyChat.link } : null} onClose={() => setHistoryChat(null)} />

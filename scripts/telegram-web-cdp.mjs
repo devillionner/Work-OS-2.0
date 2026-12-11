@@ -1,5 +1,7 @@
 // Telegram Web A automation for Discovery sources (operator decision 2026-10-02): search public Telegram
 // GROUPS (never channels) for WhatsApp invites through the operator's own logged-in web.telegram.org/a tab.
+// Viber links are collected in the same pass (ROADMAP 1e, 2026-12-11): they are not checked by the runner,
+// the operator sorts them by hand in Viber «Для приєднання».
 // Read-only: never joins a Telegram group, never sends a message. Groups that need a join request are skipped.
 import { enterBackgroundMode } from './cdp-background.mjs';
 import { createCdpClient, isLocalCdpWebSocketUrl, normalizeLocalCdpBaseUrl } from './whatsapp-web-cdp.mjs';
@@ -49,6 +51,35 @@ export function completeWhatsappInvites(text) {
   const invites = new Set();
   for (const match of String(text || '').matchAll(inviteCodePattern)) invites.add(`https://chat.whatsapp.com/${match[1]}`);
   return [...invites];
+}
+
+// Viber: invite.viber.com/?g2=…, chats.viber.com/<name>, vb.me/<code> and the app scheme viber://…invite?g2=….
+// The scheme becomes the same https invite (Work OS keeps one link form per chat). A link cut with "…" is
+// incomplete and is skipped, exactly as for WhatsApp; a literal "+" in the code is kept as %2B (in a query
+// string it would read as a space).
+const viberInvitePattern = /(?:https?:\/\/)?invite\.viber\.com\/?\?(?:[^\s"'<>]*?&)?(g2?)=([A-Za-z0-9%+/=_-]{8,})(?![A-Za-z0-9%+/=_…-]|\.\.\.)/giu;
+const viberSchemePattern = /viber:\/\/[a-z_]*invite[a-z_]*\/?\?(?:[^\s"'<>]*?&)?(g2?)=([A-Za-z0-9%+/=_-]{8,})(?![A-Za-z0-9%+/=_…-]|\.\.\.)/giu;
+const viberNamePattern = /(?:https?:\/\/)?(chats\.viber\.com|vb\.me)\/([A-Za-z0-9._-]{2,64})(?![A-Za-z0-9._/…-]|\.\.\.)/giu;
+export const VIBER_TEXT_PATTERN = /(?:invite\.viber\.com|chats\.viber\.com|vb\.me\/|viber:\/\/)/iu;
+
+export function completeViberInvites(text) {
+  const invites = new Set();
+  const value = String(text || '');
+  for (const pattern of [viberInvitePattern, viberSchemePattern]) {
+    for (const match of value.matchAll(pattern)) invites.add(`https://invite.viber.com/?${match[1].toLowerCase()}=${match[2].replace(/\+/gu, '%2B')}`);
+  }
+  for (const match of value.matchAll(viberNamePattern)) {
+    // "vb.me/abc..." is a cut link; a single trailing dot is the end of the sentence.
+    if (match[2].endsWith('..')) continue;
+    invites.add(`https://${match[1].toLowerCase()}/${match[2].replace(/\.$/u, '')}`);
+  }
+  return [...invites];
+}
+
+// A snippet that also shows a cut Viber link ("vb.me/abc…") must not let that fragment become a second,
+// broken candidate on the Work OS side: only the complete link travels.
+function withoutCutViberLinks(text) {
+  return String(text || '').replace(/(?:https?:\/\/)?(?:invite\.viber\.com|chats\.viber\.com|vb\.me)\/\S*(?:…|\.\.\.)/giu, '');
 }
 
 export function isTelegramFloodText(text) {
@@ -326,9 +357,10 @@ export class TelegramWebSession {
 
   readVisibleInviteMessages() {
     return this.evaluate(`[...document.querySelectorAll('#MiddleColumn .Message')].map(message=>{
-      const links=[...message.querySelectorAll('a')].map(a=>a.href||'').filter(href=>/chat\\.whatsapp\\.com\\//i.test(href));
+      const invite=/chat\\.whatsapp\\.com\\/|invite\\.viber\\.com|chats\\.viber\\.com|vb\\.me\\/|viber:\\/\\//i;
+      const links=[...message.querySelectorAll('a')].map(a=>a.href||'').filter(href=>invite.test(href));
       const text=(message.querySelector('.text-content')?.innerText||message.innerText||'').replace(/\\s+/g,' ').trim();
-      return links.length||/chat\\.whatsapp\\.com\\//i.test(text)?{text:text.slice(0,900),links}:null;
+      return links.length||invite.test(text)?{text:text.slice(0,900),links}:null;
     }).filter(Boolean).slice(0,40)`);
   }
 
@@ -364,7 +396,7 @@ export async function searchTelegramPublicGroups(session, query, { limit = 6 } =
   return { kind: 'result', groups, expanded: Boolean(typed.expanded), rejected };
 }
 
-// Opens one public group WITHOUT joining and collects the WhatsApp invites posted in it.
+// Opens one public group WITHOUT joining and collects the WhatsApp invites (and Viber links) posted in it.
 export async function scanTelegramGroupForInvites(session, { username, title = '' }) {
   let opened = await session.openSearchResult(username);
   // Nothing in the panel yet (a «joined»/revisit step searches nothing of its own), so look the chat up.
@@ -412,9 +444,44 @@ export async function scanTelegramGroupForInvites(session, { username, title = '
     }
   }
   await session.closeInChatSearch();
+  // Viber links in the same group (ROADMAP 1e). A failed or unavailable second search never spoils the
+  // WhatsApp result above: the group is still «scanned», just without Viber links this time.
+  const viber = await scanOpenChatForViber(session);
+  if (viber.flood) return { kind: 'blocked', reason: 'telegram_flood_wait' };
+  for (const [link, text] of viber.links) if (!snippets.has(link)) snippets.set(link, text);
   return {
     kind: 'result', status: 'scanned', username, title: chat.title || opened.title,
     memberCount: parseTelegramMemberCount(chat.status || opened.status),
     invites: [...snippets.entries()].map(([link, text]) => ({ link, text })),
   };
+}
+
+async function scanOpenChatForViber(session) {
+  const links = new Map();
+  session.checkStop();
+  await session.pause();
+  const search = await session.searchInOpenChat('viber');
+  if (search.flood) return { flood: true, links };
+  if (!search.opened) return { flood: false, links };
+  const truncated = [];
+  for (const result of (await session.readInChatResults()) || []) {
+    const found = completeViberInvites(result.text);
+    for (const link of found) if (!links.has(link)) links.set(link, withoutCutViberLinks(result.text));
+    if (!found.length && VIBER_TEXT_PATTERN.test(result.text)) truncated.push(result.index);
+  }
+  for (const index of truncated.slice(0, MAX_TRUNCATED_RESULT_OPENS)) {
+    session.checkStop();
+    await session.paced();
+    const clicked = await session.click(`document.querySelectorAll('.MiddleSearchResult')[${index}]`);
+    if (!clicked) continue;
+    await session.wait(2_000);
+    if (await session.floodVisible()) return { flood: true, links };
+    for (const message of (await session.readVisibleInviteMessages()) || []) {
+      for (const link of completeViberInvites([message.text, ...message.links].join('\n'))) {
+        if (!links.has(link)) links.set(link, withoutCutViberLinks(message.text));
+      }
+    }
+  }
+  await session.closeInChatSearch();
+  return { flood: false, links };
 }

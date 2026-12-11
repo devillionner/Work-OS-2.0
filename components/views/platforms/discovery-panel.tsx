@@ -53,10 +53,13 @@ const RUN_FALLBACK_POLL_MS=15_000;
 
 export function DiscoveryPanel({
   open,
+  platform = 'whatsapp',
   onClose,
   onImported,
 }: {
   open: boolean;
+  /** Вкладка, з якої відкрито панель. Запуск спільний: один обхід Telegram збирає і WhatsApp-запрошення, і Viber-посилання (ROADMAP 1e). */
+  platform?: DiscoveryPlatform;
   onClose: () => void;
   onImported: (platform: DiscoveryPlatform) => void;
 }) {
@@ -478,7 +481,7 @@ export function DiscoveryPanel({
 
   const stateTone = (state: 'ok' | 'warn' | 'bad') => (state === 'ok' ? 'bg-ok' : state === 'bad' ? 'bg-hot' : 'bg-warn');
 
-  return <Panel open={open} onOpenChange={(next) => { if (!next) close(); }} title="Автопошук WhatsApp-чатів" subtitle="Знаходить WhatsApp-групи за запрошеннями в публічних Telegram-групах.">
+  return <Panel open={open} onOpenChange={(next) => { if (!next) close(); }} title={platform === 'viber' ? 'Автопошук Viber-чатів' : 'Автопошук WhatsApp-чатів'} subtitle={platform === 'viber' ? 'Знаходить Viber-групи за посиланнями в публічних Telegram-групах. Знайдені одразу з’являються у Viber «Для приєднання» на розбір.' : 'Знаходить WhatsApp-групи за запрошеннями в публічних Telegram-групах.'}>
     <div className="flex flex-col gap-5">
       <Surface variant="sunken" radius="inner" className="flex flex-col gap-3 p-4">
         <div className="flex items-baseline gap-2"><strong className="font-mono text-[32px] font-normal leading-none">{displayedTargetCount}</strong><span className="text-sm text-ink-2">із {displayedGoal} цільових чатів</span></div>
@@ -489,6 +492,7 @@ export function DiscoveryPanel({
           <span>В роботі <b className="font-mono font-normal text-ink">{localQueued + localManualReview}</b></span>
           <span>Готові підтвердити <b className={cn('font-mono font-normal', localTargets.length > 0 ? 'text-ok' : 'text-ink')}>{localTargets.length}</b></span>
           <span>Нецільові <b className="font-mono font-normal text-ink">{localNonTargets.length}</b></span>
+          {platform === 'viber' || (localPreview.viberImported ?? 0) > 0 ? <span className="inline-flex items-center gap-1">Viber на розбір <b className="font-mono font-normal text-ink">{localPreview.viberImported ?? 0}</b><Hint label="Що з Viber-посиланнями">Runner їх не перевіряє. Кожне знайдене посилання одразу стає чатом у Viber «Для приєднання», у блоці «Нові чати з пошуку». Там ти вирішуєш: у чергу чи в архів. Автопост бере чат лише після «У чергу» і приєднання.</Hint></span> : null}
         </p>
       </Surface>
 
@@ -527,7 +531,7 @@ export function DiscoveryPanel({
 
       <section className="flex flex-col gap-3" aria-label="Кандидати">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="m-0 flex items-center gap-1 text-[15px] font-medium">Результати пошуку<Hint label="Пояснення: результати пошуку">У Work OS нічого не записується, доки ти не натиснеш «Підтвердити» або «Архівувати всі»: до цього результати живуть лише в цій вкладці браузера.</Hint></h3>
+          <h3 className="m-0 flex items-center gap-1 text-[15px] font-medium">Результати пошуку<Hint label="Пояснення: результати пошуку">Це WhatsApp-запрошення. У Work OS вони не записуються, доки ти не натиснеш «Підтвердити» або «Архівувати всі». Viber-посилання сюди не потрапляють: вони одразу йдуть у Viber «Для приєднання» на розбір.</Hint></h3>
           {filter === 'rejected' && localNonTargets.length > 0 ? <Button variant="outline" size="sm" busy={telegramBusy} onClick={() => void archiveAllNonTargets()}>Архівувати всі ({localNonTargets.length})</Button> : null}
         </div>
         <div className="flex flex-wrap gap-1.5">
