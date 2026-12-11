@@ -18,7 +18,8 @@ const TOUCH_SLOP_PX = 10;
 
 /**
  * Перетягування карток із зміною порядку: GSAP Draggable + Flip, як у дошці лідів. Мишею й стилусом картка береться одразу
- * (після 6 px руху), пальцем — довгим натисканням (≈0,4 с), інакше сторінка прокручується. Елементи мають `data-sort-id` і
+ * (після 6 px руху), пальцем — довгим натисканням (≈0,4 с), інакше сторінка прокручується; короткий дотик без руху — клік
+ * (`onClick`), бо на дотикових екранах Draggable до довгого натискання вимкнений і власного кліку не дає. Елементи мають `data-sort-id` і
  * `data-sort-group` (група = колонка чи сітка); місце вставки визначається за карткою під вказівником. Перед зміною порядку
  * в стані викликайте `capture()`: Flip плавно переставить картки.
  */
@@ -93,7 +94,7 @@ export function useDragSort({ root, enabled, itemSelector = '[data-sort-id]', si
     };
 
     const instances = items.map((item) => {
-      const press = { x: 0, y: 0, timer: 0 };
+      const press = { x: 0, y: 0, timer: 0, tap: false };
       const settle = () => gsap.to(item, { x: 0, y: 0, scale: 1, duration: prefersReducedMotion() ? 0.01 : 0.24, ease: 'expo.out' });
       const instance = Draggable.create(item, {
         type: 'x,y',
@@ -106,7 +107,12 @@ export function useDragSort({ root, enabled, itemSelector = '[data-sort-id]', si
           const point = pointOf(this);
           targetAt(item, point.x, point.y)?.over?.setAttribute('data-over', 'true');
         },
-        onRelease: () => { gsap.to(item, { scale: 1, duration: 0.16 }); item.classList.remove('shadow-float'); },
+        onRelease: () => {
+          gsap.to(item, { scale: 1, duration: 0.16 });
+          item.classList.remove('shadow-float');
+          // Довге натискання без руху: Draggable знову вимикається, інакше наступні дотики йдуть у нього, а не в прокрутку.
+          if (coarse) instance.disable();
+        },
         onClick: () => latestClick.current?.(item.dataset.sortId ?? ''),
         onDragEnd: function () {
           const point = pointOf(this);
@@ -123,26 +129,53 @@ export function useDragSort({ root, enabled, itemSelector = '[data-sort-id]', si
       })[0];
       if (coarse) {
         // Палець: без довгого натискання картка не береться (сторінка прокручується); після нього перетягування стартує вручну.
+        // Короткий дотик (без довгого натискання й без руху) — це клік: картка-кнопка відкривається, як мишею на ПК.
         instance.disable();
-        const cancel = () => window.clearTimeout(press.timer);
+        const cancel = () => { window.clearTimeout(press.timer); press.tap = false; };
         const onDown = (event: PointerEvent) => {
-          if (event.pointerType === 'mouse') return;
-          press.x = event.clientX; press.y = event.clientY;
+          if (!event.isPrimary) return;
           cancel();
+          press.x = event.clientX; press.y = event.clientY;
+          press.tap = true;
+          if (event.pointerType === 'mouse') return;
           press.timer = window.setTimeout(() => {
+            press.tap = false;
             instance.enable();
             instance.startDrag(event);
             navigator.vibrate?.(12);
           }, TOUCH_HOLD_MS);
         };
         const onMove = (event: PointerEvent) => { if (Math.hypot(event.clientX - press.x, event.clientY - press.y) > TOUCH_SLOP_PX) cancel(); };
+        const onUp = (event: PointerEvent) => {
+          const tap = press.tap && event.isPrimary;
+          cancel();
+          if (tap && dragClickables) latestClick.current?.(item.dataset.sortId ?? '');
+        };
+        const noMenu = (event: Event) => event.preventDefault();
+        const previous = { touchAction: item.style.touchAction, userSelect: item.style.userSelect, callout: item.style.getPropertyValue('-webkit-touch-callout') };
         item.style.touchAction = 'pan-y';
+        // iOS: довге натискання інакше виділяє текст чи показує меню посилання й обриває жест до старту перетягування.
+        item.style.userSelect = 'none';
+        item.style.setProperty('-webkit-user-select', 'none');
+        item.style.setProperty('-webkit-touch-callout', 'none');
         item.addEventListener('pointerdown', onDown);
         item.addEventListener('pointermove', onMove);
-        item.addEventListener('pointerup', cancel);
+        item.addEventListener('pointerup', onUp);
         item.addEventListener('pointercancel', cancel);
-        item.addEventListener('contextmenu', (event) => event.preventDefault());
-        return () => { cancel(); item.removeEventListener('pointerdown', onDown); item.removeEventListener('pointermove', onMove); item.removeEventListener('pointerup', cancel); item.removeEventListener('pointercancel', cancel); instance.kill(); };
+        item.addEventListener('contextmenu', noMenu);
+        return () => {
+          cancel();
+          item.removeEventListener('pointerdown', onDown);
+          item.removeEventListener('pointermove', onMove);
+          item.removeEventListener('pointerup', onUp);
+          item.removeEventListener('pointercancel', cancel);
+          item.removeEventListener('contextmenu', noMenu);
+          item.style.touchAction = previous.touchAction;
+          item.style.userSelect = previous.userSelect;
+          item.style.removeProperty('-webkit-user-select');
+          if (previous.callout) item.style.setProperty('-webkit-touch-callout', previous.callout); else item.style.removeProperty('-webkit-touch-callout');
+          instance.kill();
+        };
       }
       return () => instance.kill();
     });

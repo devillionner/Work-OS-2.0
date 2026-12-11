@@ -16,7 +16,8 @@ type Props = {
   onOpenChange: (open: boolean) => void;
   title: string;
   description?: ReactNode;
-  /** bottom — телефон (drag-to-dismiss, зупинки 55% / 92%); right — планшет і вузький десктоп. */
+  /** bottom — телефон (drag-to-dismiss, зупинки 55% / 92%); right — планшет і вузький десктоп. Знизу відступ safe-area
+   *  тримає футер (або кінець прокрутки без футера), а не вся панель: інакше футер отримував би його двічі. */
   side?: 'bottom' | 'right';
   snap?: 'half' | 'full';
   actions?: ReactNode;
@@ -95,7 +96,7 @@ export function Sheet({ open, onOpenChange, title, description, side = 'bottom',
           className={cn(
             'glass-strong frost shadow-float fixed z-50 flex flex-col outline-none transition-[translate,opacity] duration-300 ease-out',
             bottom
-              ? 'inset-x-0 bottom-0 h-[92dvh] rounded-t-panel pb-[env(safe-area-inset-bottom)] data-[ending-style]:translate-y-full data-[starting-style]:translate-y-full'
+              ? 'inset-x-0 bottom-0 h-[92dvh] rounded-t-panel pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] data-[ending-style]:translate-y-full data-[starting-style]:translate-y-full'
               : 'inset-y-3 right-3 w-[min(70vw,560px)] rounded-panel data-[ending-style]:translate-x-full data-[starting-style]:translate-x-full',
             className,
           )}
@@ -120,9 +121,10 @@ export function Sheet({ open, onOpenChange, title, description, side = 'bottom',
             </div>
           </div>
           {tabs ? <div className="shrink-0 border-b border-line px-5 pb-3">{tabs}</div> : <div className="shrink-0 border-b border-line" />}
-          <div ref={scroll} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-5 pt-4"><div key={contentKey} className="tab-fade">{children}</div></div>
+          <div ref={scroll} className={cn('min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pt-4', bottom && !footer ? 'pb-[calc(1.25rem+env(safe-area-inset-bottom))]' : 'pb-5')}><div key={contentKey} className="tab-fade">{children}</div></div>
           {footer ? <div className="shrink-0 border-t border-line px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">{footer}</div> : null}
-          <div ref={overlayRef} className="absolute inset-0 z-20 flex flex-col overflow-hidden rounded-[inherit] bg-solid empty:hidden" />
+          {/* Вкладена форма лежить поверх усієї панелі, тож сама тримає відступ від смуги «додому» й заокруглених кутів iPhone. */}
+          <div ref={overlayRef} className={cn('absolute inset-0 z-20 flex flex-col overflow-hidden rounded-[inherit] bg-solid empty:hidden', bottom && 'pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]')} />
         </DialogPrimitive.Popup>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>

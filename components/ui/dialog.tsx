@@ -6,7 +6,10 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 
-/** Модальні діалоги — лише для підтверджень. Деталі сутностей живуть в Inspector / Sheet. */
+/**
+ * Модальні діалоги — лише для підтверджень. Деталі сутностей живуть в Inspector / Sheet.
+ * Висота й ширина віднімають safe-area: на iPhone вікно не заходить під «острів», заокруглені кути й смугу «додому».
+ */
 export function Dialog({ open, onOpenChange, title, description, children, footer, className }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -22,7 +25,7 @@ export function Dialog({ open, onOpenChange, title, description, children, foote
         <DialogPrimitive.Backdrop className="fixed inset-0 z-[60] bg-scrim opacity-100 transition-opacity duration-200 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0" />
         <DialogPrimitive.Popup
           className={cn(
-            'glass-strong frost shadow-float fixed left-1/2 top-1/2 z-[61] flex max-h-[calc(100dvh-2rem)] w-[min(440px,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col gap-4 rounded-panel p-6 outline-none transition-[opacity,scale] duration-200 data-[ending-style]:scale-95 data-[starting-style]:scale-95 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0',
+            'glass-strong frost shadow-float fixed left-1/2 top-1/2 z-[61] flex max-h-[calc(100dvh-2rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] w-[min(440px,calc(100vw-2rem-env(safe-area-inset-left)-env(safe-area-inset-right)))] -translate-x-1/2 -translate-y-1/2 flex-col gap-4 rounded-panel p-6 outline-none transition-[opacity,scale] duration-200 data-[ending-style]:scale-95 data-[starting-style]:scale-95 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0',
             className,
           )}
         >

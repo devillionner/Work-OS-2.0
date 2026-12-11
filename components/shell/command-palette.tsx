@@ -19,7 +19,7 @@ export function CommandPalette({ open, onOpenChange, onNavigate }: { open: boole
     <DialogPrimitive.Root open={open} onOpenChange={(next) => onOpenChange(next)}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Backdrop className="fixed inset-0 z-[60] bg-scrim transition-opacity duration-200 data-[ending-style]:opacity-0 data-[starting-style]:opacity-0" />
-        <DialogPrimitive.Popup className="glass-strong frost shadow-float fixed left-1/2 top-[12dvh] z-[61] w-[min(640px,calc(100vw-1.5rem))] -translate-x-1/2 overflow-hidden rounded-panel outline-none transition-[opacity,scale] duration-200 data-[ending-style]:scale-[0.98] data-[starting-style]:scale-[0.98] data-[ending-style]:opacity-0 data-[starting-style]:opacity-0">
+        <DialogPrimitive.Popup className="glass-strong frost shadow-float fixed left-1/2 top-[max(12dvh,calc(env(safe-area-inset-top)+0.75rem))] z-[61] w-[min(640px,calc(100vw-1.5rem-env(safe-area-inset-left)-env(safe-area-inset-right)))] -translate-x-1/2 overflow-hidden rounded-panel outline-none transition-[opacity,scale] duration-200 data-[ending-style]:scale-[0.98] data-[starting-style]:scale-[0.98] data-[ending-style]:opacity-0 data-[starting-style]:opacity-0">
           <DialogPrimitive.Title className="sr-only">Палітра команд</DialogPrimitive.Title>
           {open ? <PaletteBody onClose={() => onOpenChange(false)} onNavigate={onNavigate} /> : null}
         </DialogPrimitive.Popup>
