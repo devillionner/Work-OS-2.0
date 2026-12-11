@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ChevronDown, Copy } from 'lucide-react';
+import { ChevronDown, ClipboardList, Copy } from 'lucide-react';
 import { gsap, matchMotion, useGSAP } from '@/components/motion/gsap';
 import { Button } from '@/components/ui/button';
 import { Ghost } from '@/components/ui/ghost';
@@ -228,7 +228,7 @@ function BlockCard({ id, number, added, size, chats, current, filling, open, onT
 
       <div className="grid grid-cols-2 gap-2 sm:flex">
         <Button variant="outline" size="sm" title={`Скопіювати посилання блоку ${number} партіями по 5`} onClick={() => onCopy(false)}><Copy aria-hidden="true" strokeWidth={1.5} />Посилання</Button>
-        <Button variant="ghost" size="sm" title={`Скопіювати назви й посилання блоку ${number} партіями по 5`} onClick={() => onCopy(true)}>Назви + посилання</Button>
+        <Button variant="ghost" size="sm" className="border border-dashed border-current" title={`Скопіювати назви й посилання блоку ${number} партіями по 5`} onClick={() => onCopy(true)}><ClipboardList aria-hidden="true" strokeWidth={1.5} />Назви + посилання</Button>
       </div>
 
       {open ? (
