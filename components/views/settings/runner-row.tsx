@@ -9,6 +9,7 @@ import { getLatestTransfer, subscribeLiveMessages, subscribeLiveStatus, type Liv
 import { Row } from './ui';
 import { RunnerReadinessSection } from './runner-readiness';
 import { kyivWhen } from '@/components/views/shared/kyiv-time';
+import { humanError } from '@/components/ui/human-error';
 
 type Backup = { id: string; createdAt: number; sizeBytes: number; version: string; host: string };
 const CHECK_COMMAND = '~/.local/share/work-os/runner/scripts/install-runner.sh --check';
@@ -84,20 +85,20 @@ export function RunnerRow() {
       const data = await post('/api/runner/enroll', { action: 'create' }) as { code: string; expiresAt: number };
       setCode({ value: data.code, expiresAt: data.expiresAt * 1000 });
       setNow(Date.now());
-    } catch (error) { toast.push({ message: error instanceof Error ? error.message : 'Не вдалося створити код.' }); }
+    } catch (error) { toast.push({ message: humanError(error, 'Не вдалося створити код.') }); }
     finally { setBusy(false); }
   };
   const startBackup = async () => {
     setBusy(true);
     try { await post('/api/runner/transfer', { action: 'backup' }); setTransfer({ op: 'backup', phase: 'asking', text: 'Чекаю на пароль у вікні на ПК', percent: 0, bytes: 0, total: 0, at: Date.now() }); }
-    catch (error) { toast.push({ message: error instanceof Error ? error.message : 'Не вдалося запустити збереження.' }); }
+    catch (error) { toast.push({ message: humanError(error, 'Не вдалося запустити збереження.') }); }
     finally { setBusy(false); }
   };
   const cancel = () => { void post('/api/runner/transfer', { action: 'cancel' }).catch(() => undefined); };
   const remove = async (id: string) => {
     setBusy(true);
     try { const data = await post('/api/runner/backup', { action: 'delete', id }) as { backups: Backup[] }; setBackups(data.backups); toast.push({ message: 'Архів видалено з хмари.' }); }
-    catch (error) { toast.push({ message: error instanceof Error ? error.message : 'Не вдалося видалити архів.' }); }
+    catch (error) { toast.push({ message: humanError(error, 'Не вдалося видалити архів.') }); }
     finally { setBusy(false); setConfirmDelete(false); }
   };
   const copy = (text: string, message: string) => void navigator.clipboard.writeText(text).then(() => toast.push({ message }));
