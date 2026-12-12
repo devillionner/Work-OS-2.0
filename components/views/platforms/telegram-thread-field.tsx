@@ -132,7 +132,7 @@ export function TelegramThreadField({ chatId, disabled }: { chatId: string; disa
   return (
     <Field label="Гілка для автопосту" htmlFor="chat-profile-thread">
       <MultiSelect id="chat-profile-thread" aria-label="Гілки для автопосту" placeholder="Не вибрано" options={view.topics.filter((topic) => !topic.closed).map((topic) => ({ value: topic.id, label: topic.title }))}
-        values={chosen.map((thread) => thread.id)} onChange={(next) => void choose(next)} disabled={disabled || busy || Boolean(scanning)} />
+        values={chosen.map((thread) => thread.id)} onChange={(next) => void choose(next.filter((id) => view.topics.some((topic) => topic.id === id && !topic.closed)))} disabled={disabled || busy || Boolean(scanning)} />
       <div className="mt-1 flex min-w-0 flex-col items-start gap-2">
         {chosen.length > 1 ? <span className="text-xs text-ink-2">Автопост бере гілку за темою оголошення, а без збігу першу: «{chosen[0].title}».</span> : null}
         {view.scannedAt ? <span className="text-xs text-ink-2">Список гілок перевірено {when(view.scannedAt)}</span> : null}

@@ -294,6 +294,9 @@ async function assertTelegramJobAllowed(db:D1Database,userId:string,chatId:strin
 /** Теги оголошення з рядка Бібліотеки: за ними кілька вибраних гілок чату обирають гілку під матеріал (`pickThreadForAd`). Власний текст і пул без тегів дають першу гілку. */
 const adTagsOf=(raw:string|null|undefined):string[]=>{try{const parsed=JSON.parse(raw||'[]');return Array.isArray(parsed)?parsed.filter((tag):tag is string=>typeof tag==='string'):[];}catch{return [];}};
 
+/** Напрям тексту пулу Telegram: у пулі він у `notes.direction`, а `tags_json` — службовий `["tg-pool"]`. */
+const poolDirectionOf=(raw:string|null|undefined):string[]=>{try{const parsed=JSON.parse(raw||'{}') as {direction?:unknown};return typeof parsed.direction==='string'&&parsed.direction.trim()?[parsed.direction]:[];}catch{return [];}};
+
 /** «Немає оголошення свого напряму»: чат із «Лише ці напрямки» не отримує оголошення інших напрямів, а свого сьогодні немає. Це не збій. */
 const noDirectionError=(rules:ChatRules)=>new MessengerAutomationError(`Немає оголошення свого напряму: ${rules.directions.join(', ')}.`,409,'no_direction_ad');
 
@@ -1373,9 +1376,9 @@ export async function claimWhatsAppAutopostJob(db:D1Database,userId:string,now:n
         safety:{createsPublication:'after_confirmed_send',requiresTargetVerification:true,requiresSendConfirmation:true},
       };
     }
-    const material=await db.prepare(`SELECT version,uk_text,ru_text,archived_at,image_key,tags_json FROM library_items
+    const material=await db.prepare(`SELECT version,uk_text,ru_text,archived_at,image_key,tags_json,notes FROM library_items
       WHERE id=?1 AND user_id=?2 AND kind='advertisement' LIMIT 1`)
-      .bind(row.advertisement_id,userId).first<{version:number;uk_text:string;ru_text:string;archived_at:number|null;image_key:string|null;tags_json:string|null}>();
+      .bind(row.advertisement_id,userId).first<{version:number;uk_text:string;ru_text:string;archived_at:number|null;image_key:string|null;tags_json:string|null;notes:string|null}>();
     const publication=await db.prepare(`SELECT id FROM chat_publications
       WHERE user_id=?1 AND chat_id=?2 AND published_on=?3 LIMIT 1`).bind(userId,row.chat_id,row.published_on).first<{id:string}>();
     const discovery=await db.prepare(`SELECT decision FROM chat_discovery_candidates
@@ -1465,7 +1468,7 @@ export async function claimWhatsAppAutopostJob(db:D1Database,userId:string,now:n
     let telegram:WhatsAppAutopostTask['telegram']|undefined;
     if(platform==='telegram'&&chat?.telegram_account_id){
       const [account,thread]=await Promise.all([readTelegramAutopostAccount(db,userId,chat.telegram_account_id),readTelegramThreadState(db,userId,row.chat_id)]);
-      telegram={accountId:chat.telegram_account_id,accountName:account?.name||'',webUserId:account?.web_user_id||null,forum:thread.forum,thread:pickThreadForAd(thread.threads,adTagsOf(material?.tags_json)),topics:thread.topics};
+      telegram={accountId:chat.telegram_account_id,accountName:account?.name||'',webUserId:account?.web_user_id||null,forum:thread.forum,thread:pickThreadForAd(thread.threads,isPoolId(row.advertisement_id)?poolDirectionOf(material?.notes):adTagsOf(material?.tags_json)),topics:thread.topics};
     }
     const batchMatch=row.request_key.match(BATCH_KEY);
     // «N з M» для рядка в треї: за лічильниками дня (кілька рядків), а не за повним читанням партії на кожну задачу.
