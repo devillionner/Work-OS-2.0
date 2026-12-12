@@ -1,8 +1,9 @@
-export const APP_VERSION = '3.24.63';
-export const APP_RELEASE_DATE = '2026-12-11';
+export const APP_VERSION = '3.24.64';
+export const APP_RELEASE_DATE = '2026-12-12';
 
 // User-facing copy only. Keep each note short and plain; technical details belong in docs and commits.
 export const APP_CHANGES = [
+  'Автопост Viber рідше зупиняється на правильному чаті: латинські назви («MARMARIS BUS») і обрізані назви в шапці («АРЕНДА КИШИНЕВ…») тепер упізнаються.',
   '«Налаштування → Сервіс → Runner на цьому ПК» тепер показує готовність ПК до автопосту: що не так і як це виправити, навіть з телефона.',
   'Перевірка в Терміналі (-Check) друкує один зрозумілий список «що не так → як виправити», зокрема чи увійдено у WhatsApp, Telegram і Viber.',
   'Інсталятор runner на кожну помилку каже, що робити далі, а наприкінці підказує, як перевірити, що все готово.',
