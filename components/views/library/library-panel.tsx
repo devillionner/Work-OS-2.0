@@ -32,7 +32,7 @@ const ACTIONS: Record<string, string> = { create: 'Створено', update: '�
 
 function History({ item }: { item: Item }) {
   const [attempt, setAttempt] = useState(0);
-  const { data, error } = useRemote<{ versions?: Version[] }>(`/api/library/history?id=${encodeURIComponent(item.id)}`, { refresh: attempt, fallback: 'Не вдалося завантажити історію.' });
+  const { data, error } = useRemote<{ versions?: Version[]; usage?: { publications: number; chats: number } | null }>(`/api/library/history?id=${encodeURIComponent(item.id)}`, { refresh: attempt, fallback: 'Не вдалося завантажити історію.' });
   const versions = data?.versions ?? null;
   if (error && !versions) {
     return (
@@ -43,8 +43,12 @@ function History({ item }: { item: Item }) {
     );
   }
   if (!versions) return <div aria-busy="true" className="flex flex-col gap-3"><Ghost className="h-16 rounded-inner" /><Ghost className="h-16 rounded-inner" /><Ghost className="h-16 rounded-inner" /></div>;
-  if (versions.length === 0) return <EmptyState text="Історія цього матеріалу ще порожня." />;
+  const usage = data?.usage ?? null;
+  const usageLine = usage ? <p className="m-0 text-sm text-ink-2">{usage.publications ? <>За 30 днів: <span className="tabular-nums text-ink">{usage.publications}</span> {plural(usage.publications, 'публікація', 'публікації', 'публікацій')} у <span className="tabular-nums text-ink">{usage.chats}</span> {plural(usage.chats, 'чаті', 'чатах', 'чатах')}.</> : 'За 30 днів це оголошення не виходило.'}</p> : null;
+  if (versions.length === 0) return <div className="flex flex-col gap-3">{usageLine}<EmptyState text="Історія цього матеріалу ще порожня." /></div>;
   return (
+    <div className="flex flex-col gap-3">
+    {usageLine}
     <ol className="m-0 flex list-none flex-col gap-3 p-0">
       {versions.map((version) => (
         <li key={version.id} className="rounded-inner border border-line">
@@ -66,8 +70,23 @@ function History({ item }: { item: Item }) {
         </li>
       ))}
     </ol>
+    </div>
   );
 }
+
+const plural = (count: number, one: string, few: string, many: string) => {
+  const tens = count % 100;
+  const last = count % 10;
+  if (tens >= 11 && tens <= 14) return many;
+  if (last === 1) return one;
+  return last >= 2 && last <= 4 ? few : many;
+};
+
+/** «Назва · варіант 2» → «Назва · варіант 3»; без номера — «· варіант 2». */
+const variantTitle = (title: string) => {
+  const match = /^(.*?)s*·s*варіантs+(d+)$/u.exec(title.trim());
+  return (match ? `${match[1]} · варіант ${Number(match[2]) + 1}` : `${title.trim()} · варіант 2`).slice(0, 200);
+};
 
 type DictionaryPayload = { dictionaries: Dictionaries };
 const STAGE_NONE = '';
@@ -138,6 +157,42 @@ export function LibraryPanel({ open, onOpenChange, collection, item, onSaved, on
     } catch (reason) {
       toast.push({ message: humanError(reason, 'Не вдалося зберегти матеріал.'), tone: 'hot', duration: 7000 });
       onChanged(false);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // «Дублювати як варіант» (варіант Б, docs/proposals/ad-variants.md): нове оголошення з тими самими напрямами, охопленням і платформами
+  // та фото; власник міняє текст чи фото, а автопост роздає варіанти по чатах сам (`assignLibraryAds`).
+  const duplicate = async () => {
+    if (!item) return;
+    setSaving(true);
+    try {
+      const response = await fetch('/api/library', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'save', collection, ...form, title: variantTitle(form.title) }) });
+      const body = await response.json().catch(() => ({})) as { id?: string; version?: number; updatedAt?: number; error?: string };
+      if (!response.ok || !body.id || !body.version || !body.updatedAt) throw new Error(body.error || 'Не вдалося створити варіант.');
+      let copiedImage: string | null = null;
+      if (imageKey) {
+        // Фото копіюється через наявні маршрути: прочитати фото оригіналу й зберегти його для нового оголошення.
+        const source = await fetch(`/api/library/image?id=${encodeURIComponent(item.id)}`);
+        if (source.ok) {
+          const blob = await source.blob();
+          const data = new FormData();
+          data.append('id', body.id);
+          data.append('file', new File([blob], 'ad.jpg', { type: blob.type || 'image/jpeg' }));
+          const saved = await fetch('/api/library/image', { method: 'POST', body: data });
+          const savedBody = await saved.json().catch(() => ({})) as { imageKey?: string };
+          copiedImage = saved.ok && savedBody.imageKey ? savedBody.imageKey : null;
+        }
+      }
+      onSaved({
+        id: body.id, kind: 'advertisement', collection, version: body.version, title: variantTitle(form.title), ukText: form.ukText, ruText: form.ruText, notes: form.notes,
+        tags: [...form.tags], platforms: [...form.platforms], stage: null, branch: '', originId: null, templateKey: null,
+        usedTodayPlatforms: [], scope: form.scope, imageKey: copiedImage, archivedAt: null, updatedAt: body.updatedAt,
+      });
+      toast.push({ message: imageKey && !copiedImage ? 'Варіант створено, але фото не скопіювалось: додай його вручну.' : 'Варіант створено: зміни текст чи фото й збережи.', tone: imageKey && !copiedImage ? 'hot' : 'ok', duration: 7000 });
+    } catch (reason) {
+      toast.push({ message: humanError(reason, 'Не вдалося створити варіант.'), tone: 'hot', duration: 7000 });
     } finally {
       setSaving(false);
     }
@@ -230,6 +285,7 @@ export function LibraryPanel({ open, onOpenChange, collection, item, onSaved, on
           <div className="flex items-center justify-between gap-3">
             <span className="flex items-center gap-1">
               {item ? <Button variant="ghost" size="sm" disabled={saving} onClick={() => (archived ? void changeArchive() : setArchiveAsk(true))}>{archived ? 'Відновити' : 'В архів'}</Button> : null}
+              {item && ad && !archived ? <Button variant="outline" size="sm" disabled={saving || !canSave} onClick={() => void duplicate()}>Дублювати як варіант</Button> : null}
               {item && collection === 'official_script' && onMakePersonal && !archived ? <Button variant="outline" size="sm" disabled={saving} onClick={() => onMakePersonal(item)}>Зробити свою версію</Button> : null}
             </span>
             {archived ? null : <Button variant="action" size="sm" busy={saving} disabled={!canSave} onClick={() => void save()}>{saving ? 'Зберігаємо…' : 'Зберегти нову версію'}</Button>}

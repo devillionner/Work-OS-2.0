@@ -421,3 +421,9 @@ vinext (App Router, сумісний з Next, на Vite + Cloudflare Workers) ·
 
 - `app/audit-access` — тимчасовий вхід на staging за токеном `AUDIT_ACCESS_TOKEN`, який створював сесію власника (для аудиту UI). Аудит завершено (`docs/proposals/ui-antipattern-audit.md`), сторінка була поза системою токенів і лишалась зайвою точкою входу з доступом до реальних даних. Видалено маршрут, `lib/audit-access.ts`, його тест і тип у `worker-env.d.ts`. Секрет `AUDIT_ACCESS_TOKEN` у Cloudflare тепер ні на що не впливає; його можна видалити в панелі (Workers → work-os-2-staging → Settings → Variables), але це не обов'язково.
 - Вхід — лише Google (`/api/auth/google/start`).
+
+## 3.24.81 — 2026-12-12 — Варіанти оголошень, варіант Б (Claude Code)
+
+- Рішення власника 2026-12-12: варіант Б з `docs/proposals/ad-variants.md`. Варіант — окреме оголошення; автопост уже роздає кілька вибраних оголошень по чатах (`assignLibraryAds`), аналітика не змінюється (кожна публікація знає своє `advertisement_id`).
+- «Дублювати як варіант» у редакторі оголошення (`library-panel.tsx`): нове оголошення через наявний `POST /api/library` з поточними полями й назвою «… · варіант N»; фото копіюється наявними `GET`/`POST /api/library/image`. Після створення панель відкриває новий варіант.
+- «Історія» оголошення: «За 30 днів: N публікацій у M чатах» — `GET /api/library/history` (лише коли відкрито вкладку). Міграція `0069_chat_publications_ad_idx.sql`: покривний індекс `chat_publications(user_id, advertisement_id, published_on, chat_id)`; EXPLAIN — `SEARCH … USING COVERING INDEX`, читає лише публікації цього оголошення за 30 днів. Створення індексу один раз читає `chat_publications` (на staging — тисячі рядків, далеко від порогу 200 тис.).
