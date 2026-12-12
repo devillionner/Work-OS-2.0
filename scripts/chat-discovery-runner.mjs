@@ -699,6 +699,9 @@ async function processLocalPreflight(task){
       return completeLocalPreflight(task,{decision:'unavailable',
         reasonCodes:[joined.reason],result:{...pre,status:'failed',reason:joined.reason}});
     }
+    // 2026-12-12: вступ відбувся, а відповідь — direct_join_failed без пояснення в журналі. Тепер причина видна.
+    console.warn(`WhatsApp join not confirmed: ${joined.reason}${joined.groupId?' (group joined)':''}`
+      +`${joined.diagnostic?.message?` — ${String(joined.diagnostic.name||'')} ${String(joined.diagnostic.message).slice(0,200)}`:''}`);
     if(joined.groupId){
       return deferLocalPreflight(task,joined.reason,{...pre,groupId:joined.groupId,membershipState:'joined'});
     }

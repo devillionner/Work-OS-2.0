@@ -253,6 +253,17 @@ export class TelegramWebSession {
     if (!focused) return { flood: false, unavailable: true };
     await this.paced();
     await this.client.send('Input.insertText', { text: String(query) });
+    // Одразу після закритого пошуку в чаті фокус ще забирає його анімація, і текст не потрапляє в поле (2026-12-12: поле
+    // порожнє, runner читав «Нещодавні» як результат). Поле має містити запит; ні — ще одна спроба.
+    const typedValue = `(document.getElementById('telegram-search-input')?.value||'')`;
+    if (await this.evaluate(typedValue) !== String(query)) {
+      await this.wait(600);
+      const refocused = await this.evaluate(`(()=>{const input=document.getElementById('telegram-search-input');
+        if(!input||input.closest('.SearchInput--hidden'))return false;input.focus();input.select();return document.activeElement===input;})()`);
+      if (!refocused) return { flood: false, unavailable: true };
+      await this.client.send('Input.insertText', { text: String(query) });
+      if (await this.evaluate(typedValue) !== String(query)) return { flood: false, unavailable: true };
+    }
     const result = await this.waitForSearchResults();
     if (result.flood) return result;
     // Maximum coverage (operator decision 2026-10-05): the quick combined panel truncates each
@@ -324,7 +335,16 @@ export class TelegramWebSession {
       } catch { continue; }
       if (!state || /tgaddr/.test(state.url)) continue;
       // Шапка з'являється раніше за її кнопки (пошук у чаті): коротка пауза, як після кліку в результатах пошуку.
-      if (state.title && state.status) { await this.wait(2_500); return { username, title: state.title, status: state.status }; }
+      if (state.title && state.status) {
+        // Кнопка пошуку в чаті з'являється пізніше за шапку, іноді й за 2,5 с (тоді скан давав search_unavailable).
+        for (let waited = 0; waited < 8_000; waited += 500) {
+          await this.wait(500);
+          const ready = await this.evaluate(`[...document.querySelectorAll('#MiddleColumn .MiddleHeader button')]
+            .some(b=>/search|пошук|поиск/iu.test(b.getAttribute('aria-label')||b.title||''))`).catch(() => false);
+          if (ready && waited >= 1_000) break;
+        }
+        return { username, title: state.title, status: state.status };
+      }
       // Посилання оброблено, а чат не відкрився (адреса без номера чату): такого username немає.
       if (state.ready && !/#-?[1-9]d*/.test(state.url) && Date.now() - startedAt > 10_000) return null;
     }

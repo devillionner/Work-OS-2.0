@@ -324,14 +324,22 @@ export function isLikelyUkrainianCommunity(value: string): boolean {
 function inferInviteLabel(context: string, invite: string): string {
   const plain = stripHtml(context);
   const token = new URL(invite).pathname.split('/').filter(Boolean).at(-1) || '';
-  const position = Math.max(plain.indexOf(invite), token ? plain.indexOf(token) : -1);
+  // Позиція й довжина — від одного й того самого збігу. Раніше позиція бралась від коду всередині посилання, а зсув — на
+  // довжину всього посилання, і «назвою» ставав хвіст другої копії посилання («/EKW5… Nata Vishnya Jan 7, 2023», 2026-12-12).
+  const inviteAt = plain.indexOf(invite);
+  const tokenAt = token ? plain.indexOf(token) : -1;
+  const [position, matched] = inviteAt >= 0 ? [inviteAt, invite.length] : tokenAt >= 0 ? [tokenAt, token.length] : [-1, 0];
   const before = position >= 0 ? plain.slice(0, position) : plain;
-  const after = position >= 0 ? plain.slice(position + (plain.includes(invite) ? invite.length : token.length)) : '';
-  const candidates = [after, ...before.split(/\s[—–|]\s/).reverse()];
+  const after = position >= 0 ? plain.slice(position + matched) : '';
+  const candidates = [after, before.split(/https?:\/\/\S+/).at(-1) || '', ...before.split(/\s[—–|]\s/).reverse()];
   for (const candidate of candidates) {
-    const name = cleanChatName(candidate.replace(/https?:\/\/\S+.*/i, '').replace(/^[\s—–\-:|]+|[\s—–\-:|]+$/g, ''));
+    const name = cleanChatName(candidate.replace(/https?:\/\/\S+.*/i, '')
+      .replace(/^.{0,60}?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s?\d{1,2}(?:,\s?\d{4})?\s+/, '')
+      .replace(/^[\s—–\-:|]+|[\s—–\-:|]+$/g, ''));
     if (name.length < 4 || name.length > 140 || /^\s*(?:whatsapp|viber|invite|community landing page|join whatsapp group)\s*$/i.test(name)) continue;
     if (/^(?:не рекоменду|не рекоменд|warning|увага|внимание)/iu.test(name)) continue;
+    // Хвіст коду запрошення й підпис «автор + дата» повідомлення Telegram — не назва групи.
+    if (name.startsWith('/') ||/(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s?\d{1,2}(?:,\s?\d{4})?$/.test(name)) continue;
     return name;
   }
   return '';
