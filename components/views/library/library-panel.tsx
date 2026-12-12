@@ -114,7 +114,7 @@ export function LibraryPanel({ open, onOpenChange, collection, item, onSaved, on
   const branchNames = useMemo(() => withValues([...(dictionaries?.branches ?? []), ...created.branches], form.branch ? [form.branch] : []), [dictionaries, created.branches, form.branch]);
   const platformOptions: SearchOption[] = useMemo(() => withValues([...LIBRARY_ADVERTISEMENT_PLATFORMS], form.platforms).map((value) => ({ value, label: platformLabel(value) })), [form.platforms]);
   const unsupported = ad && item ? item.platforms.filter((value) => !canonicalLibraryPlatform(value)) : [];
-  const incomplete = ad && (!form.ukText.trim() || !form.ruText.trim());
+  const incomplete = ad && !form.ukText.trim();
   // «Лише свій напрям» без жодного напряму нікуди б не йшло, тому зберегти таке оголошення не дозволяємо.
   const exclusiveWithoutDirection = ad && form.scope === 'exclusive' && selectedDirections.length === 0;
   const canSave = Boolean(form.title.trim()) && (ad ? !incomplete && form.platforms.length > 0 && !exclusiveWithoutDirection : Boolean(form.ukText.trim() || form.ruText.trim()));
@@ -212,7 +212,7 @@ export function LibraryPanel({ open, onOpenChange, collection, item, onSaved, on
 
   const languageLabel = (code: 'uk' | 'ru') => {
     const base = code === 'uk' ? 'Українська' : 'Російська';
-    return ad && !form[code === 'uk' ? 'ukText' : 'ruText'].trim() ? `${base} · порожньо` : base;
+    return ad && code === 'uk' && !form.ukText.trim() ? `${base} · порожньо` : base;
   };
   const placeholder = language === 'uk' ? (knowledge ? 'Інструкція або відповідь українською' : 'Текст українською') : (knowledge ? 'Російська версія, якщо потрібна' : 'Текст російською');
 
@@ -258,7 +258,7 @@ export function LibraryPanel({ open, onOpenChange, collection, item, onSaved, on
                 <Textarea id={`${id}-text`} disabled={locked} rows={8} value={form[currentKey]} onChange={(event) => set({ [currentKey]: event.target.value })} placeholder={placeholder} />
               )}
               <p className="m-0 flex items-center justify-between gap-3 text-xs text-ink-2">
-                <span>{incomplete ? 'Оголошення має містити обидві мовні версії.' : script ? 'Поля в дужках підставляються з даних ліда й уроку.' : ''}</span>
+                <span>{incomplete ? 'Оголошення має містити український текст.' : script ? 'Поля в дужках підставляються з даних ліда й уроку.' : ''}</span>
                 <span className="font-mono">{form[currentKey].length} симв.</span>
               </p>
             </div>

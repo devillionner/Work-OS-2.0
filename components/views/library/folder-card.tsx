@@ -13,7 +13,7 @@ import { displayPlatforms, platformLabel, type Item } from './types';
 export function FolderCard({ item, sortable, onOpen, onCopy }: { item: Item; sortable: boolean; onOpen: () => void; onCopy: (language: 'uk' | 'ru') => void }) {
   const ad = item.collection === 'advertisement';
   const script = item.collection === 'official_script' || item.collection === 'personal_script';
-  const missing = ad && (!item.ukText.trim() || !item.ruText.trim()) ? (item.ukText.trim() ? 'RU' : 'UA') : null;
+  const missing = ad && !item.ukText.trim() ? 'UA' : null;
   const used = cleanLibraryPlatforms(item.usedTodayPlatforms);
   const platforms = displayPlatforms(item.platforms);
   return (
