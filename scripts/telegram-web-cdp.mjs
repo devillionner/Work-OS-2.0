@@ -11,6 +11,12 @@ const TELEGRAM_WEB_PREFIX = 'https://web.telegram.org/a';
 // The override belongs to this CDP session and disappears as soon as the session closes.
 const WIDE_VIEWPORT = { width: 1400, height: 1000, deviceScaleFactor: 1, mobile: false };
 const RESULT_WAIT_MS = 9_000;
+// Порожнє поле пошуку показує «Recent» — нещодавні чати тими самими рядками `.search-result`, але без @імені. Одразу після
+// переходу за посиланням ця панель лишається, поки не прийде відповідь на запит, і runner читав її як результат («0 groups of
+// 10 rows, 10 without username», 2026-12-12). Поки видно «Recent», рядків пошуку немає.
+const SEARCH_ROWS_JS = `(()=>{const ls=document.querySelector('.LeftSearch');if(!ls)return [];
+  const recent=[...ls.querySelectorAll('h3, .section-heading, [class*="heading"]')].some(h=>/^(recent|нещодавні|недавние)$/iu.test((h.innerText||'').trim()));
+  return recent?[]:[...ls.querySelectorAll('.ListItem.search-result')];})()`;
 const MAX_TRUNCATED_RESULT_OPENS = 3;
 const MAX_IN_CHAT_RESULTS = 30;
 // Operator decision 2026-10-06: scan several Telegram Web tabs of the SAME account at once. Telegram Web A
@@ -284,7 +290,7 @@ export class TelegramWebSession {
     while (Date.now() - startedAt < RESULT_WAIT_MS) {
       await this.wait(500);
       if (await this.floodVisible()) return { flood: true };
-      const count = await this.evaluate(`document.querySelectorAll('.LeftSearch .ListItem.search-result').length`);
+      const count = await this.evaluate(`${SEARCH_ROWS_JS}.length`);
       if (count !== previous) { previous = count; stableSince = Date.now(); }
       // Порожній список чекає довше (5 с): глобальні результати приходять із сервера (вручну — за 1,6 с). Не всі 9 с: порожніх
       // пошуків більшість, і на повному плані це додало б години (3.24.85).
@@ -294,7 +300,7 @@ export class TelegramWebSession {
   }
 
   readSearchResults() {
-    return this.evaluate(`[...document.querySelectorAll('.LeftSearch .ListItem.search-result')].map((item,index)=>({
+    return this.evaluate(`${SEARCH_ROWS_JS}.map((item,index)=>({
       index,
       title:(item.querySelector('.fullName')?.innerText||'').trim().slice(0,180),
       username:(item.querySelector('.handle')?.innerText||'').trim().replace(/^@/,''),
@@ -378,8 +384,14 @@ export class TelegramWebSession {
     const opened = await this.click(`[...document.querySelectorAll('#MiddleColumn .MiddleHeader button')]
       .find(b=>/search|пошук|поиск/iu.test(b.getAttribute('aria-label')||b.title||''))`);
     if (!opened) return { opened: false };
-    await this.wait(800);
-    if (!await this.focusInChatSearchInput()) return { opened: false };
+    // Поле з'являється за 0,3–0,8 с, а після переходу за посиланням і пізніше; фіксовані 800 мс давали search_unavailable
+    // на третині сканів (2026-12-12, 14 з 39). Чекаємо до 4 с.
+    let focused = false;
+    for (let waited = 0; waited < 4_000 && !focused; waited += 250) {
+      await this.wait(250);
+      focused = await this.focusInChatSearchInput();
+    }
+    if (!focused) return { opened: false };
     const filtered = await this.evaluate(`/(?:^|\\s)(?:from|від|от):/iu.test([...document.querySelectorAll('#MiddleColumn .SearchInput')]
       .map(el=>el.innerText||'').join(' '))`);
     if (filtered) return { opened: false, reason: 'telegram_search_filtered' };
