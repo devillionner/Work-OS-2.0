@@ -475,8 +475,10 @@ export async function scanTelegramGroupForInvites(session, { username, title = '
   // Групи немає в поточних результатах (вступлена, або друга-третя група кроку після перегляду першої) — одразу глибоке
   // посилання. Пошук «@ім'я» перед ним для вступлених груп завжди марний (Telegram ховає їхні імена), а для решти лише
   // повторював той самий запит: пауза й 5–10 с на групу (2026-12-12).
+  // Пауза перед групою вже була в runner (scanWithSession); друга поспіль лише додавала 2–4 с на групу. Інтервал між
+  // запитами до Telegram і далі тримає обмежувач (paced).
   if (!opened) {
-    await session.pause();
+    await session.paced();
     opened = await session.openByUsername(username);
     if (opened && await session.floodVisible()) return { kind: 'blocked', reason: 'telegram_flood_wait' };
   }
@@ -528,7 +530,9 @@ export async function scanTelegramGroupForInvites(session, { username, title = '
 async function scanOpenChatForViber(session) {
   const links = new Map();
   session.checkStop();
-  await session.pause();
+  // Другий пошук у тому самому відкритому чаті: людська пауза тут зайва, досить обмежувача (2026-12-12: у 348 групах — жодного
+  // посилання Viber, а пауза коштувала 2–4 с на кожну).
+  await session.paced();
   const search = await session.searchInOpenChat('viber');
   if (search.flood) return { flood: true, links };
   if (!search.opened) return { flood: false, links };

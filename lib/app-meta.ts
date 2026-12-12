@@ -1,8 +1,9 @@
-export const APP_VERSION = '3.24.88';
+export const APP_VERSION = '3.24.89';
 export const APP_RELEASE_DATE = '2026-12-12';
 
 // User-facing copy only. Keep each note short and plain; technical details belong in docs and commits.
 export const APP_CHANGES = [
+  '«Знайти чати» переглядає кожну Telegram-групу швидше — без подвійних пауз.',
   '«Знайти чати» швидше: коротші паузи між діями в Telegram і без зайвого пошуку перед відкриттям групи.',
   'Групи з вступом за заявкою теж переглядаються на запрошення — їхню історію часто видно без вступу.',
   '«Знайти чати»: пошук Telegram не губить запит після перегляду групи — нові групи знаходяться на кожному кроці.',
