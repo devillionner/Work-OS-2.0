@@ -1,6 +1,6 @@
 /** Причини, з яких автопост у WhatsApp чи Viber не відправив повідомлення, людською мовою (коди дають адаптер на ПК і сервер). */
 const REASONS: Record<string, string> = {
-  viber_unsupported_platform: 'Автопост Viber на цьому ПК не підтримується: потрібна Windows із Viber Desktop або Linux із Waydroid.',
+  viber_unsupported_platform: 'Автопост Viber працює лише на Windows із Viber Desktop. На цьому ПК runner публікує у WhatsApp і Telegram.',
   viber_desktop_not_running: 'Viber Desktop не вдалось запустити: runner запускає його сам у фоні, але Viber.exe не знайдено чи він не стартував. Перевір, що Viber Desktop встановлено й ти в нього увійшов.',
   viber_desktop_dialog: 'У Viber Desktop відкрито діалог (наприклад, відновлення історії чи сповіщення): закрий його, тоді статус оновиться.',
   viber_desktop_pending: 'Автопост Viber на Windows вимкнений у налаштуваннях runner (WORK_OS_VIBER_DESKTOP=0). Telegram і WhatsApp працюють.',
@@ -10,18 +10,7 @@ const REASONS: Record<string, string> = {
   viber_desktop_minimized: 'Вікно Viber Desktop згорнуте й не відновилось. Розгорни його й повтори.',
   viber_desktop_window_missing: 'Viber Desktop запущений, але його вікно не знайдено. Runner повертає вікно з трею сам; якщо це повторюється, перезапусти Viber.',
   viber_desktop_helper_error: 'Помічник Viber Desktop не відповів. Перезапусти Viber і повтори.',
-  adb_missing: 'На ПК немає adb. Встанови пакет android-tools.',
-  waydroid_missing: 'На ПК не встановлений Waydroid.',
-  waydroid_not_running: 'Waydroid не запущений. Запусти його на ПК: waydroid session start.',
-  waydroid_frozen: 'Контейнер Waydroid заморожений. Вимкни це: waydroid prop set persist.waydroid.suspend false і перезапусти сесію.',
-  android_unreachable: 'Android у Waydroid недоступний для adb. Перезапусти сесію Waydroid.',
-  android_unauthorized: 'У вікні Android натисни Allow і постав галочку Always allow.',
-  viber_not_responding: 'Viber у Waydroid не відповідає навіть після перезапуску. Відкрий вікно Waydroid і перевір Viber.',
-  viber_not_installed: 'У Waydroid не встановлений Viber. Встанови його з Google Play.',
-  viber_not_activated: 'Viber у Waydroid не активований. Відкрий його й активуй як додатковий пристрій.',
-  viber_language: 'Мова Android у Waydroid має бути англійською.',
-  adbkeyboard_missing: 'У Waydroid не встановлена клавіатура ADBKeyBoard: без неї підпис не ввести. Встанови її з adb install.',
-  adbkeyboard_disabled: 'Клавіатура ADBKeyBoard встановлена, але не ввімкнена в Android: підпис не набрався б. Runner вмикає її сам; якщо не вийшло, виконай в adb: ime enable com.android.adbkeyboard/.AdbIME.',
+  viber_not_responding: 'Viber не відповідає: кілька чатів поспіль не вклались у відведений час. Перевір Viber Desktop на ПК.',
   invalid_viber_link: 'Посилання чату не підходить для автопосту: потрібне посилання виду invite.viber.com.',
   target_name_missing: 'У чату немає назви. Додай назву й повтори.',
   viber_chat_missing: 'Посилання на чат неактивне, або чат видалено.',
@@ -41,11 +30,9 @@ const REASONS: Record<string, string> = {
   send_not_confirmed: 'Не вдалося підтвердити, що повідомлення з’явилось у чаті. Перевір чат вручну: автопост не повторює відправку, щоб не було дубля.',
   helper_timeout: 'Відправка не завершилась вчасно. Перевір чат вручну: повторної відправки не було.',
   helper_error: 'Адаптер Viber завершився з помилкою. Перевір чат вручну: повторної відправки не було.',
-  android_error: 'Android у Waydroid не виконав крок відправки. Пропущено без відправки.',
   stale_precondition: 'Чат змінився до відправки (інша черга, публікація чи правила). Пропущено.',
   target_not_verified: 'Ціль не підтверджено. Пропущено без відправки.',
   adapter_failed: 'Автопост не зміг виконати відправку. Перевір чат вручну.',
-  waydroid_suspend: 'У Waydroid увімкнене автозаморожування. Вимкни його: waydroid prop set persist.waydroid.suspend false.',
   message_not_found: 'Перевірено: до моменту відправки нашого повідомлення в чаті немає, тож дубля не буде.',
   // WhatsApp: ці коди приходять із браузерного адаптера.
   whatsapp_chat_missing: 'Група WhatsApp більше недоступна.',
@@ -141,7 +128,7 @@ const GROUPS: Array<[string[], AutopostReasonGroup]> = [
   [['viber_banned', 'whatsapp_removed_from_group', 'membership_left', 'telegram_banned', 'telegram_write_banned'], { key: 'blocked', label: 'Заблоковано в групі', checkable: false }],
   [['target_unconfirmed', 'target_not_found', 'target_ambiguous', 'joined_target_not_verified', 'target_not_verified'], { key: 'target', label: 'Не той чат', checkable: false, renameable: true }],
   [['viber_not_joined', 'membership_not_confirmed', 'approval_required', 'whatsapp_join_retry_later'], { key: 'join', label: 'Не вдалося приєднатися', checkable: false }],
-  [['send_ui_unavailable', 'blocking_dialog', 'viber_invite_not_opened', 'adbkeyboard_disabled', 'android_error', 'media_attach_failed', 'media_preview_not_ready', 'media_caption_not_found', 'media_caption_mismatch', 'media_send_failed', 'send_failed', 'telegram_send_failed', 'telegram_attachment_not_opened', 'telegram_send_not_clicked', 'telegram_attachment_failed', 'telegram_page_not_ready', 'telegram_chat_not_opened', 'telegram_composer_not_found', 'telegram_text_mismatch', 'telegram_thread_not_opened'], { key: 'screen', label: 'Збій екрана відправки', checkable: false }],
+  [['send_ui_unavailable', 'blocking_dialog', 'viber_invite_not_opened', 'media_attach_failed', 'media_preview_not_ready', 'media_caption_not_found', 'media_caption_mismatch', 'media_send_failed', 'send_failed', 'telegram_send_failed', 'telegram_attachment_not_opened', 'telegram_send_not_clicked', 'telegram_attachment_failed', 'telegram_page_not_ready', 'telegram_chat_not_opened', 'telegram_composer_not_found', 'telegram_text_mismatch', 'telegram_thread_not_opened'], { key: 'screen', label: 'Збій екрана відправки', checkable: false }],
 ];
 const OTHER_GROUP: AutopostReasonGroup = { key: 'other', label: 'Інше', checkable: false };
 export function autopostReasonGroup(code: string | null | undefined): AutopostReasonGroup {

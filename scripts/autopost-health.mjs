@@ -1,5 +1,5 @@
 // Здоров'я автопосту (3.18.0): відбиток середовища, пробна відправка (canary) і запобіжник серії.
-//  • Відбиток: дистрибутив, сесія, дисплей Waydroid, версії Viber/браузера тощо. Зміна → обов'язкова пробна відправка.
+//  • Відбиток: система, версії Viber Desktop/браузера тощо. Зміна → обов'язкова пробна відправка.
 //  • Пробна відправка: перед першою партією платформи за день, після перезапуску runner і після зміни відбитка; не пройшла → партія
 //    платформи не стартує, пройшла → йде.
 //  • Запобіжник: однаковий збій на двох різних чатах поспіль (або 3 з 5) = збій середовища, а не чатів.
@@ -32,7 +32,7 @@ const clockOf = (ms) => new Date(ms).toLocaleTimeString('uk-UA', { hour: '2-digi
  * `after` — після (повернути не можна: пауза платформи, але сама задача йде звичайним шляхом перевірки відправки).
  */
 const SUSPECT = {
-  viber: { before: ['blocking_dialog', 'send_ui_unavailable', 'viber_invite_not_opened', 'helper_error', 'android_error', 'adbkeyboard_disabled'], after: ['send_not_confirmed', 'helper_timeout'] },
+  viber: { before: ['blocking_dialog', 'send_ui_unavailable', 'viber_invite_not_opened', 'helper_error'], after: ['send_not_confirmed', 'helper_timeout'] },
   telegram: { before: ['telegram_attachment_not_opened', 'telegram_composer_not_found', 'telegram_page_not_ready', 'telegram_chat_not_opened', 'telegram_send_not_clicked', 'telegram_text_mismatch', 'telegram_thread_not_opened'], after: ['send_not_confirmed', 'media_send_not_confirmed', 'helper_timeout'] },
   whatsapp: { before: ['page_not_ready', 'composer_not_found', 'media_preview_not_ready', 'media_caption_not_found', 'media_send_control_not_found', 'media_attach_failed'], after: ['send_not_confirmed', 'media_send_not_confirmed', 'helper_timeout', 'media_send_failed'] },
 };
@@ -47,18 +47,11 @@ const HELP = {
   viber_desktop_not_running: 'Viber Desktop не запущений',
   viber_desktop_dialog: 'У Viber Desktop відкрито діалог: закрий його',
   viber_desktop_pending: 'Viber Desktop вимкнений у налаштуваннях runner (WORK_OS_VIBER_DESKTOP=0)',
-  viber_unknown_window: 'Viber показує невідоме вікно після запуску. Знімок у теці збоїв; закрий вікно в Android («Показати Android»)',
-  adbkeyboard_disabled: 'Клавіатура ADBKeyBoard не ввімкнена в Android. Виконай: adb shell ime enable com.android.adbkeyboard/.AdbIME',
-  adbkeyboard_missing: 'У Waydroid немає клавіатури ADBKeyBoard. Встанови її: adb install ADBKeyboard.apk',
-  viber_invite_not_opened: 'Viber не відкриває чати за запрошенням (лишається на списку чатів). Перевір, що Viber активований, і перезапусти Waydroid',
-  blocking_dialog: 'Viber показує екран, який автопост не розпізнає. Знімок у теці збоїв; закрий діалог у Android',
+  viber_unknown_window: 'Viber показує невідоме вікно після запуску. Знімок у теці збоїв; закрий це вікно у Viber на ПК',
+  viber_invite_not_opened: 'Viber не відкриває чати за запрошенням (лишається на списку чатів). Перевір, що Viber Desktop активований, і перезапусти його',
+  blocking_dialog: 'Viber показує екран, який автопост не розпізнає. Знімок у теці збоїв; закрий діалог у Viber на ПК',
   send_ui_unavailable: 'Екран відправки Viber не такий, як очікує автопост (немає поля підпису чи кнопки). Знімок у теці збоїв',
-  send_not_confirmed: 'Відправка не підтвердилась: дотик міг піти повз кнопку. Знімок у теці збоїв',
-  viber_not_activated: 'Viber у Waydroid не активований як додатковий пристрій',
-  waydroid_not_running: 'Waydroid не запущений: запусти сесію (waydroid session start)',
-  android_unreachable: 'Android у Waydroid не відповідає на adb: перезапусти сесію Waydroid',
-  android_unauthorized: 'adb не авторизований в Android: відкрий «Показати Android» і дозволь',
-  viber_language: 'Мова Android у Waydroid має бути англійською',
+  send_not_confirmed: 'Відправка не підтвердилась: натискання могло піти повз кнопку. Знімок у теці збоїв',
   cdp_unavailable: 'Браузер runner не відповідає: відкрий його (меню значка runner) або перезапусти runner',
   cdp_not_configured: 'Браузер runner не підключений',
   telegram_not_authenticated: 'Telegram Web не залогінений: відкрий браузер runner і увійди',
@@ -83,7 +76,7 @@ export const helpFor = (code, detail = '') => {
   return HELP[code] || `Пробна відправка не пройшла (код ${code}). Знімок у теці збоїв`;
 };
 
-/** Короткий опис змін між двома відбитками: «Viber 6.1 → 6.2; ADBKeyBoard: вимкнена». */
+/** Короткий опис змін між двома відбитками: «Viber 6.1 → 6.2». */
 export function describeChange(previous, next) {
   if (!previous || !next) return '';
   const parts = [];

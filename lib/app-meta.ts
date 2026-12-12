@@ -1,8 +1,9 @@
-export const APP_VERSION = '3.24.76';
+export const APP_VERSION = '3.24.77';
 export const APP_RELEASE_DATE = '2026-12-12';
 
 // User-facing copy only. Keep each note short and plain; technical details belong in docs and commits.
 export const APP_CHANGES = [
+  'Пакет runner став легшим: прибрано старий шлях Viber через Android на Linux. Viber, як і раніше, працює з Viber Desktop на Windows.',
   'Зміна телефону чи Telegram ліда перевіряє дублікати, читаючи лише лідів із тим самим контактом, а не всіх: менше навантаження на базу.',
   'Якщо посилання Telegram-чату тепер веде в інший чат чи канал, автопост показує «Не той чат» з тим, що відкрилось, замість «чат не відкрився» щодня.',
   'Тексти пулу Telegram теж ідуть у гілку форуму за своїм напрямком, а не завжди в першу вибрану.',

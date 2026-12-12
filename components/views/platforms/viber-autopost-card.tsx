@@ -16,7 +16,7 @@ export type ViberRunnerStatus = { state: 'ready' | 'blocked' | 'busy'; reason: s
 /** Скільки чекаємо першого повідомлення runner про стан, перш ніж казати, що щось не так. */
 const STATUS_GRACE_MS = 15_000;
 
-/** Автопублікація у Viber (на Windows — Viber Desktop, на Linux — Viber в Android у Waydroid): спільна картка автопосту зі станом runner і Viber. */
+/** Автопублікація у Viber (лише Viber Desktop на Windows): спільна картка автопосту зі станом runner і Viber. */
 export function ViberAutopostCard({ material, plan, onLoadPlan, progress, attention, batchNote, status, runnerConnected, pace, busy, onDecide, onDecideMany, onStart, onStop, onReset }: {
   material: AutopostMaterialProps;
   plan: AutopostPlan | null;

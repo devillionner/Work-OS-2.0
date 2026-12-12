@@ -99,7 +99,7 @@ const BROWSER_FLAGS_CHECK_MS=10*60_000;
 // Durable Object не будить). Є що робити, коли Durable Object сказав `activity: true` (партія чи задачі в черзі), або коли задача вже в нас.
 // Перевірку «за запитом» (власник відкрив картку автопосту) запускає `check_status` з force.
 let serverActive=false;
-// «Зберегти для перенесення» триває: браузер і Android закриті, нові задачі чекають у черзі.
+// «Зберегти для перенесення» триває: браузер закритий, нові задачі чекають у черзі.
 let transferBusy=false;
 // Поки є що виконувати (activity від Durable Object, задачі в черзі чи в роботі), система не засинає; у простої блокування знімається.
 // Підсумок дня для значка в треї (число біля значка, рядок на платформу, «Потребують рішення»).
@@ -291,13 +291,13 @@ const WHATSAPP_REASON_TEXT={
   media_caption_mismatch:'Підпис під фото в WhatsApp Web не збігся з текстом. Автопост на паузі.',
 };
 let whatsappAdapterFailures=[];
-// Viber-автопост (Android у Waydroid, керування через adb): пауза між відправками й очікування, коли середовище не готове.
+// Viber-автопост (Viber Desktop на Windows): пауза між відправками й очікування, коли середовище не готове.
 const VIBER_PACE_MIN_MS=8000;
 const VIBER_PACE_MAX_MS=16000;
 const VIBER_ENV_COOLDOWN_MS=60000;
-// Дозвіл adb чи Viber, що не відповідає, за хвилину не зникнуть: одна довша пауза замість щохвилинних спроб.
+// Viber, що не відповідає, чи забране активне вікно за хвилину не минуть: одна довша пауза замість щохвилинних спроб.
 const VIBER_ENV_LONG_COOLDOWN_MS=5*60000;
-const VIBER_LONG_COOLDOWN_REASONS=new Set(['android_unauthorized','viber_not_responding','android_unreachable','waydroid_not_running','waydroid_frozen','viber_desktop_focus_stolen','viber_ocr_unavailable']);
+const VIBER_LONG_COOLDOWN_REASONS=new Set(['viber_not_responding','viber_desktop_focus_stolen','viber_ocr_unavailable','viber_unsupported_platform']);
 // Скільки задач підряд обірвав сторож кроку, перш ніж це вважається проблемою Viber, а не одного чату.
 const VIBER_STALL_AFTER=3;
 let viberStalls=0;
@@ -1319,9 +1319,9 @@ async function handleWaitingCheckTask(ws,task){
   if(outcome.diagnostic)console.log('WhatsApp waiting check diagnostic: '+JSON.stringify(outcome.diagnostic));
 }
 
-// --- Viber-автопост через Android у Waydroid. Runner лише перевіряє, що Waydroid і Viber готові (сесія запущена, adb
-// авторизований, Viber встановлений і активований, англійська мова), і віддає завдання адаптеру `viber-android.mjs`; ні
-// Waydroid, ні Viber він не запускає й не перезапускає. Помилка середовища повертає завдання в чергу (воно нічого не
+// --- Viber-автопост через Viber Desktop на Windows (на Linux Viber не публікується з 3.24.77). Runner перевіряє, що Viber
+// готовий, і віддає завдання адаптеру `viber-android.mjs` (диспетчер до `platform/viber-desktop.mjs`); Viber він не запускає
+// й не перезапускає. Помилка середовища повертає завдання в чергу (воно нічого не
 // надсилало), помилка самого завдання стає «пропущено» без повтору, а будь-який збій після натискання «Send» ніколи
 // не повторюється: дубль у чужій групі гірший за пропуск.
 let lastViberFinishedAt=0;
@@ -1341,7 +1341,7 @@ function reportViberStatus(ws,state,reason,detail){
 async function checkViberStatus(force=false){
   if(!force&&runnerIdle())return;
   if(!liveWs||liveWs.readyState!==WebSocket.OPEN)return;
-  // Поки Viber виконує задачу, `adb` для перевірки не запускаємо: картка показує «зайнятий», а не хибне «Viber не відповів».
+  // Поки Viber виконує задачу, перевірку не запускаємо: картка показує «зайнятий», а не хибне «Viber не відповів».
   const busy=viberActiveTask();
   if(busy){reportViberStatus(liveWs,'busy',null,`надсилаю в «${busy.name}»: ${busy.step}`);return;}
   if(processingViberTask)return;
@@ -1744,7 +1744,7 @@ async function handleDiscoveryTask(ws,task){
 // every one of them so two never run at once just because the DO happened to push more than one task.
 const incomingTaskQueue=[];
 let processingTask=false;
-// Viber керує Android через adb і не торкається вкладки браузера, тож його задачі йдуть власною чергою паралельно з WhatsApp і Telegram
+// Viber Desktop не торкається вкладки браузера, тож його задачі йдуть власною чергою паралельно з WhatsApp і Telegram
 // (їх і далі виконує по черзі `withCdpLock`): поки браузерна платформа чекає свого інтервалу, Viber працює, і навпаки.
 const viberTaskQueue=[];
 let processingViberTask=false;
@@ -1841,7 +1841,7 @@ function onLiveMessage(ws,raw){
   // Картка «Runner на цьому ПК»: «Зберегти для перенесення» чи «Скасувати».
   if(message.type==='transfer'){
     if(message.action==='cancel'){transferAbort?.abort();return;}
-    // Перенесення входів (tar, sudo, Waydroid, GTK-діалог пароля) — лише Linux; на Windows входи в WhatsApp і Telegram робляться свіжим QR.
+    // Перенесення входів (tar, sudo, GTK-діалог пароля) — лише Linux; на Windows входи в WhatsApp і Telegram робляться свіжим QR.
     if(IS_WINDOWS){transferProgress({phase:'error',text:'На Windows перенесення входів недоступне: увійди в WhatsApp і Telegram у браузері runner заново (QR).',percent:null});return;}
     void startBackupTransfer();
     return;
@@ -1890,7 +1890,7 @@ function onLiveMessage(ws,raw){
   }
   if(message.type==='cancel'&&message.process==='autopost'){
     cancelledAutopostJobs.add(String(message.jobId||''));
-    // Viber: крок, що виконується зараз, обривається одразу (до «Send»), а не після завислого `adb`.
+    // Viber: адаптер сам перевіряє скасування між кроками (до «Send»).
     if(viberCurrentJobId===String(message.jobId||''))cancelViberTask();
     console.log('Autopost job cancelled by the operator; the runner will stop before sending.');
     return;

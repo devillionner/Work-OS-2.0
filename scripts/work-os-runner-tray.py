@@ -42,7 +42,6 @@ RUNNER_SCRIPT = ROOT / 'scripts' / 'whatsapp-runner.sh'
 RUNNER_ENTRY = ROOT / 'scripts' / 'chat-discovery-runner.mjs'
 APP_META = ROOT / 'lib' / 'app-meta.ts'
 RUNNER_MARK = 'scripts/chat-discovery-runner.mjs'
-WAYDROID_SHOW = ROOT / 'scripts' / 'work-os-waydroid-show.sh'
 # Режим браузера runner: «headless» (без вікна) чи «window»; читає scripts/whatsapp-runner.sh при запуску браузера.
 BROWSER_MODE_FILE = STATE_DIR / 'runner-browser-mode'
 RUNNER_CONF = Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config')) / 'work-os' / 'runner.env'
@@ -226,7 +225,6 @@ class Tray:
         self.failures_checked_at = 0.0
         self.browser_gone = 0
         self.browser_restarted_at = 0.0
-        self.has_waydroid = shutil.which('waydroid') is not None
         write_icons()
         self.indicator = AppIndicator.Indicator.new(
             'work-os-runner', str(ICON_DIR / 'work-os-starting.svg'), AppIndicator.IndicatorCategory.APPLICATION_STATUS)
@@ -262,9 +260,6 @@ class Tray:
         self.failures_item = Gtk.MenuItem(label='Нові збої')
         self.failures_item.connect('activate', lambda _: self.open_failures())
         menu.append(self.failures_item)
-        self.android_item = Gtk.MenuItem(label='Показати Android')
-        self.android_item.connect('activate', lambda _: subprocess.Popen([str(WAYDROID_SHOW)], start_new_session=True))
-        menu.append(self.android_item)
         menu.append(Gtk.SeparatorMenuItem())
         self.state_item = Gtk.MenuItem(label='Work OS runner')
         self.state_item.set_sensitive(False)
@@ -295,8 +290,6 @@ class Tray:
         self.failures_item.hide()
         for item in self.health_items.values():
             item.hide()
-        if not self.has_waydroid:
-            self.android_item.hide()
         self.indicator.set_menu(menu)
 
         self.start_runner()
