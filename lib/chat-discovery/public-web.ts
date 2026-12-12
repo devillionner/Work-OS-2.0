@@ -335,9 +335,13 @@ function inferInviteLabel(context: string, invite: string): string {
   for (const candidate of candidates) {
     const name = cleanChatName(candidate.replace(/https?:\/\/\S+.*/i, '')
       .replace(/^.{0,60}?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s?\d{1,2}(?:,\s?\d{4})?\s+/, '')
+      // Контекст може починатися посеред посилання («tsapp.com/FVWF… Andalucía», 2026-12-12): обрізок відкидаємо.
+      .replace(/^\S*\.(?:com|me)\/\S*\s*/i, '')
       .replace(/^[\s—–\-:|]+|[\s—–\-:|]+$/g, ''));
     if (name.length < 4 || name.length > 140 || /^\s*(?:whatsapp|viber|invite|community landing page|join whatsapp group)\s*$/i.test(name)) continue;
     if (/^(?:не рекоменду|не рекоменд|warning|увага|внимание)/iu.test(name)) continue;
+    // Стандартний текст запрошення WhatsApp різними мовами — не назва групи.
+    if (/(?:abre este enlace|open this link to join|follow this link to join|відкрийте посилання|откройте ссылку|перейдите по ссылке)/iu.test(name)) continue;
     // Хвіст коду запрошення й підпис «автор + дата» повідомлення Telegram — не назва групи.
     if (name.startsWith('/') ||/(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s?\d{1,2}(?:,\s?\d{4})?$/.test(name)) continue;
     return name;

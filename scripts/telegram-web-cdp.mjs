@@ -258,18 +258,22 @@ export class TelegramWebSession {
       if(!input||input.closest('.SearchInput--hidden'))return false;input.focus();input.select();return document.activeElement===input;})()`);
     if (!focused) return { flood: false, unavailable: true };
     await this.paced();
-    await this.client.send('Input.insertText', { text: String(query) });
-    // Одразу після закритого пошуку в чаті фокус ще забирає його анімація, і текст не потрапляє в поле (2026-12-12: поле
-    // порожнє, runner читав «Нещодавні» як результат). Поле має містити запит; ні — ще одна спроба.
+    // Перше введення перемикає ліву колонку зі списку чатів у режим пошуку, і за ~0,5 с Telegram скидає поле (2026-12-12:
+    // після скану групи поле порожнє, панель «Recent», «0 groups of 0 rows»). Поле перевіряється через секунду; скинуте —
+    // запит вводиться ще раз (до трьох спроб).
     const typedValue = `(document.getElementById('telegram-search-input')?.value||'')`;
-    if (await this.evaluate(typedValue) !== String(query)) {
-      await this.wait(600);
-      const refocused = await this.evaluate(`(()=>{const input=document.getElementById('telegram-search-input');
-        if(!input||input.closest('.SearchInput--hidden'))return false;input.focus();input.select();return document.activeElement===input;})()`);
-      if (!refocused) return { flood: false, unavailable: true };
+    let typed = false;
+    for (let attempt = 0; attempt < 3 && !typed; attempt++) {
+      if (attempt) {
+        const refocused = await this.evaluate(`(()=>{const input=document.getElementById('telegram-search-input');
+          if(!input||input.closest('.SearchInput--hidden'))return false;input.focus();input.select();return document.activeElement===input;})()`);
+        if (!refocused) return { flood: false, unavailable: true };
+      }
       await this.client.send('Input.insertText', { text: String(query) });
-      if (await this.evaluate(typedValue) !== String(query)) return { flood: false, unavailable: true };
+      await this.wait(1_000);
+      typed = await this.evaluate(typedValue) === String(query);
     }
+    if (!typed) return { flood: false, unavailable: true };
     const result = await this.waitForSearchResults();
     if (result.flood) return result;
     // Maximum coverage (operator decision 2026-10-05): the quick combined panel truncates each
