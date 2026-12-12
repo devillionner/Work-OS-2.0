@@ -7,6 +7,8 @@ import { Ghost } from '@/components/ui/ghost';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { useToast } from '@/components/ui/toast';
+import { Panel } from '@/components/shell/panel';
+import { money } from '@/components/views/shared/payments-format';
 import { useRemote } from '@/components/views/shared/use-remote';
 import { DEFAULT_PAYMENT_RULES, type BonusPeriodMode, type PaymentRules, type PaymentSummary } from '@/lib/payments';
 import { Block, Group, Row } from './ui';
@@ -19,15 +21,11 @@ const BONUS_PERIODS: ReadonlyArray<{ value: BonusPeriodMode; label: string }> = 
   { value: 'monthly', label: 'Календарний місяць' },
   { value: 'weekly', label: 'Тиждень' },
 ];
-const METRIC_LABELS = { leads: 'Ліди', bookings: 'Записи', lessons: 'Проведені уроки' } as const;
 
 const toCents = (value: string) => {
   const number = Number(value);
   return !Number.isFinite(number) || number < 0 ? 0 : Math.min(100_000_000, Math.round(number * 100));
 };
-const money = (cents: number) => new Intl.NumberFormat('uk-UA', { style: 'currency', currency: 'UAH', maximumFractionDigits: cents % 100 ? 2 : 0 }).format(cents / 100);
-const formatDate = (value: string) => { const [year, month, day] = value.split('-'); return `${day}.${month}.${year}`; };
-const formatRange = (from: string, to: string) => `${formatDate(from)} — ${formatDate(to)}`;
 
 function Money({ label, cents, onChange }: { label: string; cents: number; onChange: (value: number) => void }) {
   return <Input type="number" min="0" step="0.01" inputMode="decimal" aria-label={label} value={(cents / 100).toFixed(2)} onChange={(event) => onChange(toCents(event.target.value))} className="h-9 w-[120px] text-right font-mono" />;
@@ -42,19 +40,36 @@ function Whole({ label, value, min, max, onChange }: { label: string; value: num
   );
 }
 
-/** Виплати: правила зарплати й бонусів та прогноз. Факт рахується лише з канонічних подій Work OS. */
+/** Короткий підсумок правил одним рядком: «Раз на місяць · база 12 000 ₴ · бонуси: ліди, записи». */
+function rulesSummary(rules: PaymentRules): string {
+  const bonuses = [rules.leadBonusCents > 0 && 'ліди', rules.bookingBonusCents > 0 && 'записи', rules.lessonBonusCents > 0 && 'уроки'].filter(Boolean);
+  if (rules.baseSalaryCents === 0 && bonuses.length === 0) return 'Ставки ще не задані.';
+  const period = rules.periodMode === 'semimonthly' ? 'Двічі на місяць' : 'Раз на місяць';
+  return [period, rules.baseSalaryCents > 0 ? `база ${money(rules.baseSalaryCents)}` : null, bonuses.length ? `бонуси: ${bonuses.join(', ')}` : 'без бонусів'].filter(Boolean).join(' · ');
+}
+
+/**
+ * «Оплати»: один рядок із підсумком правил; правила зарплати й бонусів змінюються в панелі.
+ * План, факт і прогноз виплати — картка «Виплати» в «Аналітиці».
+ */
 export function PaymentsGroup() {
   const { refreshSnapshot } = useShell();
   const toast = useToast();
+  const [open, setOpen] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [draft, setDraft] = useState<PaymentRules | null>(null);
   const [saved, setSaved] = useState<Payload | null>(null);
   const [saving, setSaving] = useState(false);
-  const remote = useRemote<Payload>('/api/payments', { refresh: attempt, fallback: 'Не вдалося завантажити виплати.' });
+  const remote = useRemote<Payload>('/api/payments', { refresh: attempt, fallback: 'Не вдалося завантажити правила виплат.' });
   const data = saved ?? remote.data;
   const rules = draft ?? data?.rules ?? DEFAULT_PAYMENT_RULES;
   const dirty = draft !== null && data !== null && JSON.stringify(draft) !== JSON.stringify(data.rules);
   const patch = (next: Partial<PaymentRules>) => setDraft({ ...rules, ...next });
+
+  const close = (next: boolean) => {
+    setOpen(next);
+    if (!next) setDraft(null);
+  };
 
   const save = async () => {
     setSaving(true);
@@ -64,6 +79,7 @@ export function PaymentsGroup() {
       if (!response.ok) throw new Error(body.error || 'Не вдалося зберегти правила виплат.');
       setSaved(body);
       setDraft(null);
+      setOpen(false);
       toast.push({ message: 'Правила виплат збережено.', tone: 'ok' });
       refreshSnapshot();
     } catch (reason) {
@@ -83,23 +99,28 @@ export function PaymentsGroup() {
     </Row>
   );
 
-  const summary = data?.summary;
   return (
-    <Group
-      id="payments"
-      title="Оплати"
-      hint="Факт рахується з подій Work OS. Нульові ставки нічого не додають."
-      aside={<Button variant="action" size="sm" busy={saving} disabled={!dirty} onClick={() => void save()}>{saving ? 'Зберігаємо…' : 'Зберегти'}</Button>}
-    >
+    <Group id="payments" title="Оплати" hint="Факт рахується з подій Work OS. Нульові ставки нічого не додають. План, факт і прогноз виплати — в «Аналітиці».">
       {remote.error && !data ? (
         <Block className="flex flex-col items-start gap-3">
           <p role="alert" className="m-0 text-sm text-hot">{remote.error}</p>
           <Button variant="outline" size="sm" onClick={() => setAttempt((value) => value + 1)}>Спробувати ще раз</Button>
         </Block>
       ) : !data ? (
-        <Block className="flex flex-col gap-3"><Ghost className="h-9 rounded-full" /><Ghost className="h-9 rounded-full" /><Ghost className="h-24 rounded-inner" /></Block>
+        <Block><Ghost className="h-9 rounded-full" /></Block>
       ) : (
-        <>
+        <Row label="Правила виплат" description={rulesSummary(data.rules)}>
+          <Button variant="outline" size="sm" onClick={() => setOpen(true)}>Змінити</Button>
+        </Row>
+      )}
+      <Panel
+        open={open}
+        onOpenChange={close}
+        title="Правила виплат"
+        subtitle="Зарплата за період і бонуси за одиницю"
+        footer={<Button variant="action" size="md" busy={saving} disabled={!dirty} onClick={() => void save()}>{saving ? 'Зберігаємо…' : 'Зберегти'}</Button>}
+      >
+        <ul className="m-0 list-none overflow-hidden rounded-inner border border-line p-0">
           <Row label="Період зарплати">
             <Select aria-label="Період зарплати" value={rules.periodMode} onChange={(event) => patch({ periodMode: event.target.value as PaymentRules['periodMode'] })} className="h-9" wrapperClassName="w-[188px]">
               <option value="monthly">Раз на місяць</option>
@@ -113,32 +134,8 @@ export function PaymentsGroup() {
           {metric('Ліди', 'leadBonusCents', 'leadTarget', 'leadBonusPeriod')}
           {metric('Записи', 'bookingBonusCents', 'bookingTarget', 'bookingBonusPeriod')}
           {metric('Проведені уроки', 'lessonBonusCents', 'lessonTarget', 'lessonBonusPeriod')}
-          {summary ? (
-            <Block className="flex flex-col gap-4">
-              <div className="flex flex-wrap items-baseline justify-between gap-2 text-[13px] text-ink-2">
-                <span className="font-mono text-ink">{formatRange(summary.salaryRange.from, summary.salaryRange.to)}</span>
-                <span>Виплата: <span className="font-mono">{summary.salaryRange.payDate ? formatDate(summary.salaryRange.payDate) : '—'}</span></span>
-              </div>
-              <dl className="m-0 grid grid-cols-3 gap-3">
-                <div><dt className="text-xs text-ink-2">План</dt><dd className="m-0 font-mono text-[20px] tracking-[-0.02em]">{money(summary.planCents)}</dd></div>
-                <div><dt className="text-xs text-ink-2">Факт на сьогодні</dt><dd className="m-0 font-mono text-[20px] tracking-[-0.02em]">{money(summary.factCents)}</dd></div>
-                <div><dt className="text-xs text-ink-2">Прогноз</dt><dd className="m-0 font-mono text-[20px] tracking-[-0.02em]">{money(summary.forecastCents)}</dd></div>
-              </dl>
-              <p className="m-0 text-xs text-ink-2">{summary.progress.elapsedDays} із {summary.progress.totalDays} днів поточного зарплатного періоду.</p>
-              <ul className="m-0 grid list-none grid-cols-1 gap-3 p-0 @2xl:grid-cols-3">
-                {summary.metrics.map((item) => (
-                  <li key={item.metric} className="rounded-inner border border-line p-3">
-                    <p className="m-0 text-xs text-ink-2">{METRIC_LABELS[item.metric]}</p>
-                    <p className="m-0 font-mono text-[17px]">{item.actual} / {item.target || '—'}</p>
-                    <p className="m-0 text-xs text-ink-2">прогноз {item.forecast} · бонус {money(item.actualBonusCents)}</p>
-                    <p className="m-0 font-mono text-xs text-ink-2">{formatRange(item.range.from, item.range.to)}</p>
-                  </li>
-                ))}
-              </ul>
-            </Block>
-          ) : null}
-        </>
-      )}
+        </ul>
+      </Panel>
     </Group>
   );
 }
