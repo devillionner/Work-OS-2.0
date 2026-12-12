@@ -315,7 +315,7 @@ export async function mergeDuplicateChats(db:D1Database,input:{
     q(`UPDATE telegram_schedule_slots SET chat_id=?3 WHERE user_id=?1 AND chat_id=?2`,input.userId,rm,input.keepId);
     // Вибрана гілка Telegram і список гілок переходять на основний чат, якщо в нього їх немає (інакше він знову стане в «Вибрати гілку»).
     q(`UPDATE chats SET telegram_forum=(SELECT r.telegram_forum FROM chats r WHERE r.id=?3),telegram_thread_id=(SELECT r.telegram_thread_id FROM chats r WHERE r.id=?3),
-      telegram_thread_title=(SELECT r.telegram_thread_title FROM chats r WHERE r.id=?3)
+      telegram_thread_title=(SELECT r.telegram_thread_title FROM chats r WHERE r.id=?3),telegram_threads_json=(SELECT r.telegram_threads_json FROM chats r WHERE r.id=?3)
       WHERE id=?2 AND user_id=?1 AND telegram_thread_id IS NULL AND EXISTS(SELECT 1 FROM chats r WHERE r.id=?3 AND r.user_id=?1 AND r.telegram_thread_id IS NOT NULL)`,input.userId,input.keepId,rm);
     q(`UPDATE chats SET telegram_topics_json=(SELECT r.telegram_topics_json FROM chats r WHERE r.id=?3),telegram_forum=COALESCE(telegram_forum,(SELECT r.telegram_forum FROM chats r WHERE r.id=?3))
       WHERE id=?2 AND user_id=?1 AND telegram_topics_json IS NULL AND EXISTS(SELECT 1 FROM chats r WHERE r.id=?3 AND r.user_id=?1 AND r.telegram_topics_json IS NOT NULL)`,input.userId,input.keepId,rm);

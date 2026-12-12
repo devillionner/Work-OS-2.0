@@ -53,22 +53,41 @@ export function parseTelegramScan(value: unknown): TelegramScan | null {
   return { forum: raw.forum, topics: raw.forum ? parseTelegramTopics(raw.topics) : [], ...(typeof raw.restricted === 'boolean' ? { restricted: raw.restricted } : {}), ...(raw.mediaForbidden === true ? { mediaForbidden: true } : {}) };
 }
 
-type ThreadRow = { telegram_forum: number | null; telegram_thread_id: string | null; telegram_thread_title: string | null; telegram_topics_json: string | null; telegram_topics_at: number | null };
+type ThreadRow = { telegram_forum: number | null; telegram_thread_id: string | null; telegram_thread_title: string | null; telegram_threads_json: string | null; telegram_topics_json: string | null; telegram_topics_at: number | null };
 
-export type TelegramThreadState = { forum: boolean | null; thread: TelegramThread | null; topics: TelegramTopic[]; scannedAt: number | null };
+export const MAX_CHOSEN_THREADS = 10;
+
+/** Вибрані гілки: масив із бази, а коли його ще немає, єдина гілка зі старих полів як перший елемент (без UPDATE по таблиці). */
+function chosenThreads(row: Pick<ThreadRow, 'telegram_thread_id' | 'telegram_thread_title' | 'telegram_threads_json'>): TelegramThread[] {
+  const list: TelegramThread[] = [];
+  const seen = new Set<string>();
+  for (const item of row.telegram_threads_json ? jsonList(row.telegram_threads_json) : []) {
+    if (!item || typeof item !== 'object') continue;
+    const raw = item as { id?: unknown; title?: unknown };
+    const id = typeof raw.id === 'string' ? raw.id : '';
+    if (!THREAD_ID.test(id) || seen.has(id)) continue;
+    seen.add(id); list.push({ id, title: cleanTitle(raw.title) });
+  }
+  if (!list.length && row.telegram_thread_id) list.push({ id: row.telegram_thread_id, title: row.telegram_thread_title || '' });
+  return list.slice(0, MAX_CHOSEN_THREADS);
+}
+
+export type TelegramThreadState = { forum: boolean | null; /** Гілка за замовчуванням (перша вибрана). */ thread: TelegramThread | null; /** Усі вибрані гілки, перша — за замовчуванням. */ threads: TelegramThread[]; topics: TelegramTopic[]; scannedAt: number | null };
 
 function threadState(row: ThreadRow | null): TelegramThreadState {
-  if (!row) return { forum: null, thread: null, topics: [], scannedAt: null };
+  if (!row) return { forum: null, thread: null, threads: [], topics: [], scannedAt: null };
+  const threads = chosenThreads(row);
   return {
     forum: row.telegram_forum === null ? null : row.telegram_forum === 1,
-    thread: row.telegram_thread_id ? { id: row.telegram_thread_id, title: row.telegram_thread_title || '' } : null,
+    thread: threads[0] ?? null,
+    threads,
     topics: parseTelegramTopics(row.telegram_topics_json),
     scannedAt: row.telegram_topics_at === null ? null : Number(row.telegram_topics_at),
   };
 }
 
 export async function readTelegramThreadState(db: D1Database, userId: string, chatId: string): Promise<TelegramThreadState> {
-  const row = await db.prepare(`SELECT telegram_forum,telegram_thread_id,telegram_thread_title,telegram_topics_json,telegram_topics_at
+  const row = await db.prepare(`SELECT telegram_forum,telegram_thread_id,telegram_thread_title,telegram_threads_json,telegram_topics_json,telegram_topics_at
     FROM chats WHERE id=?1 AND user_id=?2 AND platform='telegram' LIMIT 1`).bind(chatId, userId).first<ThreadRow>();
   return threadState(row);
 }
@@ -86,21 +105,24 @@ export async function applyTelegramScan(db: D1Database, userId: string, chatId: 
     for (const topic of scan.topics) merged.set(topic.id, topic);
   }
   const topics = [...merged.values()];
-  let threadId = current.thread?.id ?? null;
-  let threadTitle = current.thread?.title ?? null;
-  if (!scan.forum) { threadId = null; threadTitle = null; }
-  else if (threadId) {
-    const topic = merged.get(threadId);
-    if (topic?.closed) { threadId = null; threadTitle = null; }
-    else if (topic) threadTitle = topic.title;
+  // Вибрані гілки: закриті знімаються, назви оновлюються; перша з тих, що лишились, стає гілкою за замовчуванням. Звичайний чат гілок не має.
+  const threads: TelegramThread[] = [];
+  if (scan.forum) {
+    for (const thread of current.threads) {
+      const topic = merged.get(thread.id);
+      if (topic?.closed) continue;
+      threads.push(topic ? { id: thread.id, title: topic.title } : thread);
+    }
   }
+  const threadId = threads[0]?.id ?? null;
+  const threadTitle = threads[0]?.title ?? null;
   // Позначка «зараз писати не можна»: true — ставимо час першого виявлення (не перезаписуємо: за ним рахується тиждень до архіву «Забанено»),
   // false — знімаємо, не передано — лишаємо як є.
   const restricted = scan.restricted === undefined ? -1 : scan.restricted ? 1 : 0;
-  await db.prepare(`UPDATE chats SET telegram_forum=?1,telegram_thread_id=?2,telegram_thread_title=?3,telegram_topics_json=?4,telegram_topics_at=?5,
+  await db.prepare(`UPDATE chats SET telegram_forum=?1,telegram_thread_id=?2,telegram_thread_title=?3,telegram_topics_json=?4,telegram_topics_at=?5,telegram_threads_json=?9,
       telegram_restricted_at=CASE ?8 WHEN 1 THEN COALESCE(telegram_restricted_at,?5) WHEN 0 THEN NULL ELSE telegram_restricted_at END
     WHERE id=?6 AND user_id=?7 AND platform='telegram'`)
-    .bind(scan.forum ? 1 : 0, threadId, threadTitle, scan.forum ? JSON.stringify(topics) : null, now, chatId, userId, restricted).run();
+    .bind(scan.forum ? 1 : 0, threadId, threadTitle, scan.forum ? JSON.stringify(topics) : null, now, chatId, userId, restricted, threads.length ? JSON.stringify(threads) : null).run();
   // Заборона медіа, яку адаптер побачив у самому чаті, стає правилом чату «Без фото» (з позначкою «виявлено автоматично»), щоб наступного разу не перевіряти.
   // Наявному профілю `updated_at` не змінюємо: токен стану чату не міняється посеред партії.
   if (scan.mediaForbidden) {
@@ -108,25 +130,36 @@ export async function applyTelegramScan(db: D1Database, userId: string, chatId: 
       SELECT ?1,'any','[]','[]','','draft','auto',?2,1,1 WHERE EXISTS(SELECT 1 FROM chats WHERE id=?1 AND user_id=?3)
       ON CONFLICT(chat_id) DO UPDATE SET no_photo=1,no_photo_auto=1 WHERE chat_profiles.no_photo=0`).bind(chatId, now, userId).run();
   }
-  return { threadLost: Boolean(current.thread && !threadId) };
+  return { threadLost: Boolean(current.thread && !threadId), threadsChanged: current.threads.length !== threads.length };
 }
 
-/** Власник вибрав гілку (або прибрав вибір). Закриту гілку вибрати не можна. */
-export async function chooseTelegramThread(db: D1Database, userId: string, chatId: string, threadId: unknown): Promise<TelegramThreadState> {
+/**
+ * Власник вибрав гілки (або прибрав вибір). Гілок може бути кілька (до MAX_CHOSEN_THREADS), порядок має значення: перша — за замовчуванням
+ * (її дублюють `telegram_thread_id`/`telegram_thread_title`, які читають гейти плану, злиття й runner). Закриту гілку вибрати не можна.
+ * Приймає id однієї гілки (старий виклик), масив id чи порожнє значення.
+ */
+export async function chooseTelegramThread(db: D1Database, userId: string, chatId: string, threadIds: unknown): Promise<TelegramThreadState> {
   const state = await readTelegramThreadState(db, userId, chatId);
-  if (threadId === null || threadId === undefined || threadId === '') {
-    await db.prepare(`UPDATE chats SET telegram_thread_id=NULL,telegram_thread_title=NULL WHERE id=?1 AND user_id=?2 AND platform='telegram'`).bind(chatId, userId).run();
-    return { ...state, thread: null };
+  const wanted: unknown[] = Array.isArray(threadIds) ? threadIds : threadIds === null || threadIds === undefined || threadIds === '' ? [] : [threadIds];
+  if (!wanted.length) {
+    await db.prepare(`UPDATE chats SET telegram_thread_id=NULL,telegram_thread_title=NULL,telegram_threads_json=NULL WHERE id=?1 AND user_id=?2 AND platform='telegram'`).bind(chatId, userId).run();
+    return { ...state, thread: null, threads: [] };
   }
-  if (typeof threadId !== 'string' || !THREAD_ID.test(threadId)) throw new TelegramAutopostError('Некоректна гілка.', 400, 'bad_thread');
+  if (wanted.length > MAX_CHOSEN_THREADS) throw new TelegramAutopostError(`Можна вибрати до ${MAX_CHOSEN_THREADS} гілок.`, 400, 'too_many_threads');
   if (state.forum !== true) throw new TelegramAutopostError('У цього чату немає гілок. Відкрий чат і дай автопосту зібрати список гілок.', 409, 'not_forum');
-  const topic = state.topics.find((item) => item.id === threadId);
-  if (!topic) throw new TelegramAutopostError('Такої гілки немає в списку. Дай автопосту зібрати гілки ще раз.', 409, 'thread_unknown');
-  if (topic.closed) throw new TelegramAutopostError('Ця гілка закрита, писати в неї не можна.', 409, 'thread_closed');
-  const result = await db.prepare(`UPDATE chats SET telegram_thread_id=?1,telegram_thread_title=?2 WHERE id=?3 AND user_id=?4 AND platform='telegram' RETURNING id`)
-    .bind(topic.id, topic.title, chatId, userId).all<{ id: string }>();
+  const threads: TelegramThread[] = [];
+  for (const id of wanted) {
+    if (typeof id !== 'string' || !THREAD_ID.test(id)) throw new TelegramAutopostError('Некоректна гілка.', 400, 'bad_thread');
+    if (threads.some((thread) => thread.id === id)) continue;
+    const topic = state.topics.find((item) => item.id === id);
+    if (!topic) throw new TelegramAutopostError('Такої гілки немає в списку. Дай автопосту зібрати гілки ще раз.', 409, 'thread_unknown');
+    if (topic.closed) throw new TelegramAutopostError('Ця гілка закрита, писати в неї не можна.', 409, 'thread_closed');
+    threads.push({ id: topic.id, title: topic.title });
+  }
+  const result = await db.prepare(`UPDATE chats SET telegram_thread_id=?1,telegram_thread_title=?2,telegram_threads_json=?3 WHERE id=?4 AND user_id=?5 AND platform='telegram' RETURNING id`)
+    .bind(threads[0].id, threads[0].title, JSON.stringify(threads), chatId, userId).all<{ id: string }>();
   if (result.results.length !== 1) throw new TelegramAutopostError('Чат не знайдено.', 404, 'chat_not_found');
-  return { ...state, thread: { id: topic.id, title: topic.title } };
+  return { ...state, thread: threads[0], threads };
 }
 
 type ChoiceRow = {

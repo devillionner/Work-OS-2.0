@@ -386,7 +386,7 @@ export async function POST(request:Request):Promise<Response>{
     if(body.action==='telegram-choose-thread'){
       const chatId=typeof body.chatId==='string'?body.chatId:'';
       if(!chatId)throw new MessengerAutomationError('Чат не вказано.');
-      const state=await chooseTelegramThread(env.DB,user.id,chatId,body.threadId);
+      const state=await chooseTelegramThread(env.DB,user.id,chatId,body.threadIds??body.threadId);
       let queued=false;
       let running=false;
       if(state.thread){
@@ -401,7 +401,7 @@ export async function POST(request:Request):Promise<Response>{
         running=added.reason!=='no_batch';
         if(queued)await wakeOwnerChannelAutopost(user.id);
       }
-      return json({ok:true,thread:state.thread,queued,running});
+      return json({ok:true,thread:state.thread,threads:state.threads,queued,running});
     }
     // «Пропустити сьогодні» в блоці «Обери гілку»: чат відкладається до завтра, а його сьогоднішні рішення закриваються (в «Потребують рішення» він не повертається).
     if(body.action==='telegram-skip-thread'){

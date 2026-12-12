@@ -1164,16 +1164,17 @@ export function usePlatforms({ enabledPlatforms, syncRevision, businessDate, act
    * Власник натиснув «Додати в партію» / «Зберегти» біля вибраної гілки чату з форумом (null — прибрати вибір). Партія йде: чат додається в її кінець (id партії несе запит); партії немає: чат лишається
    * серед «Готових» і піде з наступним запуском. Вибір зберігається назавжди.
    */
-  const chooseTelegramThread = async (chatId: string, threadId: string | null, directions?: string[]): Promise<string | null> => {
+  const chooseTelegramThread = async (chatId: string, threadIds: string[], directions?: string[]): Promise<string | null> => {
     // Помилку показує сам рядок блоку (вибір не губиться), тому вона не йде в загальне повідомлення; null — усе збережено.
     let failure: string | null = 'Інша дія ще виконується, спробуй за мить.';
     await wa('telegram-thread', async () => {
       failure = null;
-      try { await saveTelegramThread(chatId, threadId, directions); } catch (reason) { failure = humanError(reason, 'Не вдалося зберегти гілку. Вибір лишився в рядку, спробуй ще раз.'); }
+      try { await saveTelegramThread(chatId, threadIds, directions); } catch (reason) { failure = humanError(reason, 'Не вдалося зберегти гілку. Вибір лишився в рядку, спробуй ще раз.'); }
     });
     return failure;
   };
-  const saveTelegramThread = async (chatId: string, threadId: string | null, directions?: string[]) => {
+  const saveTelegramThread = async (chatId: string, threadIds: string[], directions?: string[]) => {
+    const threadId = threadIds[0] ?? null;
     const choice = autopostPlans.telegram?.threadChoices?.find((item) => item.chatId === chatId);
     const batchId = telegramProgress?.running ? telegramProgress.batch?.id : undefined;
     // Напрями (необов'язкові) зберігаються першими, наявною дією профілю, з «лише ці напрямки»: тоді чат, доданий у партію, що йде, одразу отримує текст
@@ -1195,12 +1196,12 @@ export function usePlatforms({ enabledPlatforms, syncRevision, businessDate, act
         if (!response.ok || !saved.ok) throw new Error(saved.error || 'Не вдалося зберегти напрями. Гілку не вибрано.');
       }
     }
-    const body = await telegramAction('telegram-choose-thread', { chatId, threadId, ...(batchId ? { batchId } : {}) }) as { queued?: boolean; running?: boolean; thread?: { title?: string } | null };
+    const body = await telegramAction('telegram-choose-thread', { chatId, threadIds, ...(batchId ? { batchId } : {}) }) as { queued?: boolean; running?: boolean; thread?: { title?: string } | null };
     invalidateQueueCache('telegram'); announceDataChange('platforms'); await reloadChats.current(true);
     const plan = await loadAutopostPlan();
     const fresh = await readTelegramAutopost(); if (fresh) applyTelegramAutopost(fresh);
     const name = choice?.name ?? 'Чат';
-    const title = body.thread?.title ?? choice?.topics.find((topic) => topic.id === threadId)?.title ?? '';
+    const title = threadIds.length > 1 ? threadIds.map((id) => choice?.topics.find((topic) => topic.id === id)?.title).filter(Boolean).join(', ') : body.thread?.title ?? choice?.topics.find((topic) => topic.id === threadId)?.title ?? '';
     const label = title ? `${name} → ${title}` : name;
     // Для вибраних напрямів сьогодні немає вільного тексту: про це кажемо прямо, чат піде, коли текст з'явиться.
     const bucket = threadId ? plan?.buckets?.[chatId] : undefined;
