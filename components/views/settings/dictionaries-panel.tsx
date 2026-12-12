@@ -11,7 +11,8 @@ import { useToast } from '@/components/ui/toast';
 import { useRemote } from '@/components/views/shared/use-remote';
 import { announceDataChange } from '@/lib/client-sync';
 import type { Dictionaries, DictionaryKind } from '@/lib/library-dictionaries';
-import { Block, Group } from './ui';
+import { Panel } from '@/components/shell/panel';
+import { Block } from './ui';
 
 type Payload = { dictionaries: Dictionaries; usage: Record<DictionaryKind, Record<string, number>>; leads: Record<string, number>; standard: string[] };
 
@@ -105,13 +106,16 @@ function Section({ meta, data, onChanged }: { meta: (typeof SECTIONS)[number]; d
   );
 }
 
-/** «Налаштування → Довідники»: напрямки, теги й гілки скриптів Бібліотеки; перейменування, порядок, видалення з перевіркою, де вжито. */
-export function DictionariesGroup() {
+/** «Налаштування → Сервіс → Довідники»: напрямки, теги й гілки скриптів Бібліотеки в панелі; перейменування, порядок, видалення з перевіркою, де вжито. */
+export function DictionariesPanel({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const [refresh, setRefresh] = useState(0);
-  const { data, error } = useRemote<Payload>('/api/library/dictionaries', { refresh, revalidateOnEnable: true, fallback: 'Не вдалося завантажити довідники.' });
+  const { data, error } = useRemote<Payload>('/api/library/dictionaries', { refresh, enabled: open, revalidateOnEnable: true, fallback: 'Не вдалося завантажити довідники.' });
   return (
-    <Group id="dictionaries" title="Довідники" hint="Списки, з яких обираються напрямки, теги й гілки в редакторі матеріалів Бібліотеки. Перейменування змінює назву в усіх матеріалах; видалення показує, де запис ще вживається.">
-      {error && !data ? <Block><p role="alert" className="m-0 text-sm text-hot">{error}</p></Block> : !data ? <Block><div aria-busy="true" className="flex flex-col gap-2"><Ghost className="h-10 rounded-inner" /><Ghost className="h-10 rounded-inner" /></div></Block> : SECTIONS.map((meta) => <Section key={meta.kind} meta={meta} data={data} onChanged={() => setRefresh((value) => value + 1)} />)}
-    </Group>
+    <Panel open={open} onOpenChange={onOpenChange} title="Довідники" subtitle="Напрямки, теги й гілки скриптів Бібліотеки">
+      <p className="m-0 mb-3 text-[13px] text-ink-2">Списки, з яких обираються напрямки, теги й гілки в редакторі матеріалів Бібліотеки. Перейменування змінює назву в усіх матеріалах; видалення показує, де запис ще вживається.</p>
+      <ul className="m-0 list-none overflow-hidden rounded-inner border border-line p-0">
+        {error && !data ? <Block><p role="alert" className="m-0 text-sm text-hot">{error}</p></Block> : !data ? <Block><div aria-busy="true" className="flex flex-col gap-2"><Ghost className="h-10 rounded-inner" /><Ghost className="h-10 rounded-inner" /></div></Block> : SECTIONS.map((meta) => <Section key={meta.kind} meta={meta} data={data} onChanged={() => setRefresh((value) => value + 1)} />)}
+      </ul>
+    </Panel>
   );
 }

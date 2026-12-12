@@ -16,6 +16,7 @@ import { FunnelCard } from './funnel-card';
 import { InsightsCard } from './insights-card';
 import { KpiRow } from './kpi-row';
 import { MetricPanel } from './metric-panel';
+import { PaymentsCard } from './payments-card';
 import { scrollToNode } from '@/components/views/shared/scroll';
 import { PlatformsCard } from './platforms-card';
 import { SubjectsCard } from './subjects-card';
@@ -30,7 +31,7 @@ function isEmpty(data: AnalyticsData): boolean {
   return joined + publications + responses + bookings + completed === 0;
 }
 
-/** «Аналітика»: період у Topbar, KPI з дельтою, графік, воронка, рейтинг чатів і когорти; показник відкривається в Inspector. */
+/** «Аналітика»: період у Topbar, KPI з дельтою, графік, воронка, рейтинг чатів, когорти й виплати; показник відкривається в Inspector. */
 export default function AnalyticsView() {
   const { syncRevision } = useShell();
   const active = useViewActive();
@@ -133,6 +134,7 @@ export default function AnalyticsView() {
             <>
               <div className="grid grid-cols-1 gap-3 @4xl:grid-cols-12 @4xl:gap-4">
                 <InsightsCard className="@4xl:col-span-12" insights={data.insights} overview={overview.data} overviewError={Boolean(overview.error)} />
+                <PaymentsCard className="@4xl:col-span-12" active={active} refresh={refresh} />
               </div>
               <EmptyState
                 text="За цей період ще немає подій. Обери довший період, щоб побачити динаміку й рейтинги."
@@ -150,6 +152,7 @@ export default function AnalyticsView() {
               <SubjectsCard className="@4xl:col-span-6" data={data.subjects} />
               <div ref={rankingRef} className="min-w-0 @4xl:col-span-12"><ChatRanking chats={data.chats} platform={chatPlatform} onPlatformChange={setChatPlatform} /></div>
               <CohortCard className="@4xl:col-span-12" cohort={cohort.data} error={cohort.error} chats={data.chats} observeKey={cohortUrl} onVisible={() => setCohortFor(cohortUrl)} onRetry={reload} />
+              <PaymentsCard className="@4xl:col-span-12" active={active} refresh={refresh} />
             </div>
           )}
         </div>
