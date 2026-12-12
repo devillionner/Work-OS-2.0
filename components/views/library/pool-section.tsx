@@ -6,6 +6,7 @@ import { Chip } from '@/components/ui/chip';
 import { useToast } from '@/components/ui/toast';
 import { PoolPanel } from '@/components/views/platforms/pool-panel';
 import { AUDIENCE_NAMES, endingText, fetchPool, type PoolView } from '@/components/views/platforms/pool-types';
+import { humanError } from '@/components/ui/human-error';
 
 /**
  * Пул текстових оголошень автопосту Telegram у Бібліотеці: той самий список, що в картці автопосту (вставка, заміна, додавання там же).
@@ -17,7 +18,7 @@ export default function PoolSection({ active, query }: { active: boolean; query:
   const [error, setError] = useState<string | null>(null);
   const [direction, setDirection] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
-  const load = useCallback(() => { void fetchPool().then((value) => { setPool(value); setError(null); }).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : 'Не вдалося прочитати пул.')); }, []);
+  const load = useCallback(() => { void fetchPool().then((value) => { setPool(value); setError(null); }).catch((reason: unknown) => setError(humanError(reason, 'Не вдалося прочитати пул.'))); }, []);
   useEffect(() => { if (active) load(); }, [active, load]);
   const needle = query.trim().toLocaleLowerCase('uk');
   const shown = useMemo(() => (pool?.items ?? []).filter((item) => (direction === null || (item.direction || 'Без напряму') === direction)

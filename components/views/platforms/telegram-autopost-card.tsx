@@ -18,6 +18,7 @@ import type { AutopostPlatformStatus, TelegramPace } from '@/lib/live-channel';
 import { Chip } from '@/components/ui/chip';
 import { AutopostSectionTitle } from '@/components/views/platforms/autopost-section';
 import type { TelegramAccount } from '@/components/views/platforms/telegram-accounts';
+import { humanError } from '@/components/ui/human-error';
 
 /** Вибір робочого акаунта прямо в картці автопосту (ті самі чіпи, що в «Огляді»): з одним акаунтом нічого не показуємо. */
 function AccountChips({ accounts, accountId, busy, onSelect }: { accounts: TelegramAccount[]; accountId: string | null; busy: boolean; onSelect: (id: string) => void }) {
@@ -193,7 +194,7 @@ export function TelegramAutopostCard({ accountId, accounts, onSelectAccount, run
     setSourceBusy(true);
     void fetch('/api/messenger-automation', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'telegram-source', mode }) })
       .then(async (response) => { if (!response.ok) { const body = await response.json().catch(() => ({})) as { error?: string }; throw new Error(body.error || 'Не вдалося змінити режим.'); } onLoadPlan(); toast.push({ message: mode === 'pool' ? 'Публікуємо тексти з пулу: кожен чат отримає свій текст.' : mode === 'library' ? 'Публікуємо оголошення Бібліотеки: кожен чат отримає підходяще з обраних.' : 'Публікуємо власне фото й текст: усі чати отримають однаковий матеріал.' }); })
-      .catch((error: unknown) => toast.push({ message: error instanceof Error ? error.message : 'Не вдалося змінити режим.' }))
+      .catch((error: unknown) => toast.push({ message: humanError(error, 'Не вдалося змінити режим.') }))
       .finally(() => setSourceBusy(false));
   };
 

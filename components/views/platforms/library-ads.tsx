@@ -5,6 +5,7 @@ import { ImagePlus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useToast } from '@/components/ui/toast';
+import { humanError } from '@/components/ui/human-error';
 
 /** Оголошення Бібліотеки в режимі «Оголошення з Бібліотеки»: те, що віддає план (`plan.library.ads`). */
 export type LibraryAdView = { id: string; title: string; directions: string[]; scope: 'wide' | 'exclusive'; image: boolean; imageKey: string | null; fits: number };
@@ -31,7 +32,7 @@ export function useSharedSource(onChanged: () => void) {
     setBusy(true);
     void fetch('/api/messenger-automation', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'autopost-source', mode }) })
       .then(async (response) => { if (!response.ok) { const body = await response.json().catch(() => ({})) as { error?: string }; throw new Error(body.error || 'Не вдалося змінити режим.'); } onChanged(); toast.push({ message: mode === 'library' ? 'Публікуємо оголошення з Бібліотеки: кожен чат отримає підходяще з обраних.' : 'Публікуємо власний текст і фото: усі чати отримають однаковий матеріал.' }); })
-      .catch((error: unknown) => toast.push({ message: error instanceof Error ? error.message : 'Не вдалося змінити режим.' }))
+      .catch((error: unknown) => toast.push({ message: humanError(error, 'Не вдалося змінити режим.') }))
       .finally(() => setBusy(false));
   };
   return { busy, change };
@@ -58,7 +59,7 @@ export function LibraryAdsPicker({ plan, busy, onSaved }: { plan: LibraryAdsPlan
     setLocal({ base: selectedKey, ids }); setSaving(true);
     void saveAdsSelection(ids)
       .then((saved) => { setLocal({ base: selectedKey, ids: saved }); onSaved(); })
-      .catch((error: unknown) => { setLocal(null); toast.push({ message: error instanceof Error ? error.message : 'Не вдалося зберегти вибір оголошень.' }); })
+      .catch((error: unknown) => { setLocal(null); toast.push({ message: humanError(error, 'Не вдалося зберегти вибір оголошень.') }); })
       .finally(() => setSaving(false));
   };
   const toggle = (id: string) => save(chosen.has(id) ? selected.filter((item) => item !== id) : [...selected, id]);
