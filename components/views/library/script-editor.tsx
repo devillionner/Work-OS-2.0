@@ -7,7 +7,7 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/menu';
 import { SCRIPT_FIELDS, insertField, parseScript, type ScriptFieldKey } from '@/lib/script-fields';
 import { cn } from '@/lib/utils';
 
-const CHIP = 'rounded-[5px] bg-raised';
+const CHIP = 'rounded-mark bg-raised';
 
 /**
  * Текст скрипту з підсвіченими полями для перегляду: поля стають чіпами (`[учень]`), невідомі позначки в дужках

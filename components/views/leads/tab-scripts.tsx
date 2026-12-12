@@ -30,7 +30,7 @@ const NO_INTEREST = '__none';
 function fillNode(values: ScriptValues, manual: ScriptValues, setManual: (key: ScriptFieldKey, value: string) => void) {
   return (field: ScriptFieldKey) => {
     const resolved = values[field]?.trim();
-    if (resolved) return <span className="rounded-[5px] bg-raised px-1 text-ink">{resolved}</span>;
+    if (resolved) return <span className="rounded-mark bg-raised px-1 text-ink">{resolved}</span>;
     const typed = manual[field] ?? '';
     return (
       <input
@@ -39,7 +39,7 @@ function fillNode(values: ScriptValues, manual: ScriptValues, setManual: (key: S
         aria-label={`Дописати: ${fieldLabel(field)}`}
         onChange={(event) => setManual(field, event.target.value)}
         style={{ width: `${Math.max(typed.length + 2, fieldLabel(field).length + 1)}ch` }}
-        className="mx-0.5 max-w-full rounded-[5px] border border-dashed border-warn bg-sunken px-1.5 py-0 align-baseline text-sm text-ink outline-none placeholder:text-ink-3 focus-visible:border-line-strong"
+        className="mx-0.5 max-w-full rounded-mark border border-dashed border-warn bg-sunken px-1.5 py-0 align-baseline text-sm text-ink outline-none placeholder:text-ink-3 focus-visible:border-line-strong"
       />
     );
   };

@@ -30,7 +30,7 @@
   --signal-hot: #FF4A1C;     /* прострочено, помилка, ціль під загрозою */
   --signal-ok: #22D47A;      /* виконано, онлайн */
   --signal-warn: #F2E23A;    /* увага, наближається дедлайн */
-  --r-frame: 3rem; --r-panel: 2rem; --r-card: 1.5rem; --r-inner: 1rem; --r-field: 0.875rem;
+  --r-frame: 3rem; --r-panel: 2rem; --r-card: 1.5rem; --r-inner: 1rem; --r-field: 0.875rem; --r-mark: 0.375rem;
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --rail-ink: #F3F3F0; --rail-ink-2: rgb(243 243 240 / 0.55); --rail-line: rgb(255 255 255 / 0.12);
   --toast-bottom: 24px; --rail-w: 76px; --rail-w-open: 248px; --inspector-w: 440px;
@@ -43,7 +43,7 @@
 @theme {
   --font-sans: 'Geist Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-mono: 'Geist Mono Variable', ui-monospace, 'SFMono-Regular', Menlo, monospace;
-  --radius-frame: 3rem; --radius-panel: 2rem; --radius-card: 1.5rem; --radius-inner: 1rem; --radius-field: 0.875rem;
+  --radius-frame: 3rem; --radius-panel: 2rem; --radius-card: 1.5rem; --radius-inner: 1rem; --radius-field: 0.875rem; --radius-mark: 0.375rem;
 }
 @theme inline {
   --color-field: var(--field); --color-glass: var(--glass); --color-glass-strong: var(--glass-strong);

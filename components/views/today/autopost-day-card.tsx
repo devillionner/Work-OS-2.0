@@ -103,7 +103,7 @@ export function AutopostDayCard({ size }: { size: 'phone' | 'desktop' }) {
           <ul className="m-0 flex list-none flex-col p-0">
             {reasons.map((reason) => (
               <li key={reason.key} className="border-t border-line first:border-t-0">
-                <button type="button" onClick={() => (reason.key === 'archived' ? openArchive(reason.per[0]?.platform) : open(reason.per[0]?.platform))} className="flex min-h-11 w-full items-center justify-between gap-3 rounded-xl px-1 py-2 text-left outline-offset-2 transition-colors hover:bg-raised">
+                <button type="button" onClick={() => (reason.key === 'archived' ? openArchive(reason.per[0]?.platform) : open(reason.per[0]?.platform))} className="flex min-h-11 w-full items-center justify-between gap-3 rounded-field px-1 py-2 text-left outline-offset-2 transition-colors hover:bg-raised">
                   <span className="flex min-w-0 flex-col"><span className="text-sm">{reason.label}</span><span className="text-xs text-ink-3">{reason.per.map((item) => `${NAMES[item.platform]} ${item.settled[reason.key]}`).join(' · ')}</span></span>
                   <span className="text-sm tabular-nums text-ink">{reason.total}</span>
                 </button>

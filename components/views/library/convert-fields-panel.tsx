@@ -69,7 +69,7 @@ export default function ConvertFieldsPanel({ onClose, onChanged }: { onClose: ()
                         <Checkbox checked={Boolean(bracket.field) && !unpicked.has(id)} disabled={!bracket.field} aria-label={`Замінити ${bracket.token}`} onCheckedChange={(checked) => setUnpicked((current) => { const next = new Set(current); if (checked) next.delete(id); else next.add(id); return next; })} />
                         <span className="font-mono">{bracket.token}</span>
                         <span aria-hidden="true" className="text-ink-3">→</span>
-                        {bracket.replacement ? <span className="rounded-[5px] bg-raised px-1 font-mono">{bracket.replacement}</span> : <span className="text-ink-2">не розпізнано</span>}
+                        {bracket.replacement ? <span className="rounded-mark bg-raised px-1 font-mono">{bracket.replacement}</span> : <span className="text-ink-2">не розпізнано</span>}
                       </li>
                     );
                   })}

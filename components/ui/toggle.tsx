@@ -21,7 +21,7 @@ export function Checkbox({ className, ...props }: CheckboxPrimitive.Root.Props) 
   return (
     <CheckboxPrimitive.Root
       data-slot="checkbox"
-      className={cn('relative inline-flex size-5 shrink-0 items-center justify-center rounded-md [@media(pointer:coarse)]:after:absolute [@media(pointer:coarse)]:after:-inset-3 [@media(pointer:coarse)]:after:content-[""] border border-line-strong bg-sunken transition-colors duration-200 data-[checked]:border-transparent data-[checked]:bg-action disabled:opacity-45', className)}
+      className={cn('relative inline-flex size-5 shrink-0 items-center justify-center rounded-mark [@media(pointer:coarse)]:after:absolute [@media(pointer:coarse)]:after:-inset-3 [@media(pointer:coarse)]:after:content-[""] border border-line-strong bg-sunken transition-colors duration-200 data-[checked]:border-transparent data-[checked]:bg-action disabled:opacity-45', className)}
       {...props}
     >
       <CheckboxPrimitive.Indicator className="text-action-ink"><Check aria-hidden="true" strokeWidth={2} className="size-3.5" /></CheckboxPrimitive.Indicator>

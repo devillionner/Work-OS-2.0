@@ -1,8 +1,9 @@
-export const APP_VERSION = '3.24.78';
+export const APP_VERSION = '3.24.79';
 export const APP_RELEASE_DATE = '2026-12-12';
 
 // User-facing copy only. Keep each note short and plain; technical details belong in docs and commits.
 export const APP_CHANGES = [
+  'З оголошень і офіційних скриптів Бібліотеки прибрано російські тексти; старі версії лишились у «Версіях».',
   'У профілі чату можна змінити посилання, якщо адміни перенесли адресу: історія чату лишається.',
   'Пакет runner став легшим: прибрано старий шлях Viber через Android на Linux. Viber, як і раніше, працює з Viber Desktop на Windows.',
   'Зміна телефону чи Telegram ліда перевіряє дублікати, читаючи лише лідів із тим самим контактом, а не всіх: менше навантаження на базу.',
