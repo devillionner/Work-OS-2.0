@@ -325,7 +325,7 @@ $checkUpdateItem = Add-Item 'Перевірити оновлення' {
     $checkUpdateItem.Text = 'Перевіряю оновлення…'
 }
 $detailItem = Add-Item '' $null $false
-$awakeItem = Add-Item 'Не даю заснути: іде автопост' $null $false
+$awakeItem = Add-Item 'Не даю заснути: runner працює' $null $false
 $awakeItem.Visible = $false
 [void](Add-Item 'Перезапустити runner' { Restart-Runner $false 'з меню «Перезапустити runner»'; Update-Tray })
 [void]$menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))

@@ -1784,10 +1784,28 @@ function takeNextTask(){
   const index=other?incomingTaskQueue.findIndex((item)=>item.taskProcess===other):-1;
   return incomingTaskQueue.splice(index>=0?index:0,1)[0];
 }
+// Партія автопошуку не дає runner вільної миті: DO видає наступний крок одразу після попереднього, статус весь час «working»,
+// і трей не перезапускає runner (12.12: 3.24.89 чекала б до кінця партії, а власник не бачив, чи чекати). Тому між кроками
+// автопошуку оновлення ставиться саме, а крок повертається в чергу: runner стає «ready», трей перезапускає його на новій
+// версії, DO після перепідключення продовжує партію з того самого кроку.
+let updateGateUntil=0;
+async function updateBeforeDiscoveryStep(next){
+  if(!String(next.taskProcess).startsWith('discovery_run')||!selfUpdatePending())return false;
+  if(!selfUpdateApplied)await maybeSelfUpdate();
+  if(!selfUpdateApplied)return false;
+  incomingTaskQueue.unshift(next);
+  if(Date.now()>=updateGateUntil){
+    updateGateUntil=Date.now()+60_000;
+    console.log(`Автопошук чекає перезапуску runner на версії ${siteVersion}: крок повернуто в чергу.`);
+  }
+  setStatus('ready',`Оновлення ${siteVersion} готове — перезапуск, потім автопошук продовжиться`);
+  return true;
+}
 async function pumpTaskQueue(){
   if(processingTask||transferBusy)return;
   const next=takeNextTask();
   if(!next)return;
+  if(await updateBeforeDiscoveryStep(next))return;
   lastPumpedProcess=next.taskProcess;
   processingTask=true;
   try{
