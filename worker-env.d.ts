@@ -9,7 +9,6 @@ declare namespace Cloudflare {
     GOOGLE_CLIENT_SECRET?: string;
     OWNER_EMAIL: string;
     ALLOWED_GOOGLE_EMAILS?: string;
-    AUDIT_ACCESS_TOKEN?: string;
     OWNER_CHANNEL: DurableObjectNamespace;
   }
 }
