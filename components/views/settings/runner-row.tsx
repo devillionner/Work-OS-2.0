@@ -7,6 +7,7 @@ import { ConfirmDialog } from '@/components/ui/dialog';
 import { useToast } from '@/components/ui/toast';
 import { getLatestTransfer, subscribeLiveMessages, subscribeLiveStatus, type LiveStatus, type RunnerTransfer } from '@/lib/live-channel';
 import { Row } from './ui';
+import { RunnerReadinessSection } from './runner-readiness';
 import { kyivWhen } from '@/components/views/shared/kyiv-time';
 
 type Backup = { id: string; createdAt: number; sizeBytes: number; version: string; host: string };
@@ -111,8 +112,9 @@ export function RunnerRow() {
   const latest = backups?.[0] ?? null;
 
   return (
-    <Row label="Runner на цьому ПК" description={windows ? `${state} Нова чи перевстановлена Windows: натисни Win+X → «Термінал» і встав туди команду з одноразовим кодом (не в терміналі Claude). Вона сама поставить, чого бракує: Node, Viber Desktop, розпізнавання тексту, автозапуск, і наприкінці скаже, що лишилось: увійти в WhatsApp і Telegram (QR-код) та у Viber Desktop.` : `${state} Новий ПК чи інша система Linux: встанови одну командою з одноразовим кодом, а входи в WhatsApp, Telegram і Viber перенеси зашифрованим архівом із хмари: без QR-кодів.`} stacked>
+    <Row label="Runner на цьому ПК" description={windows ? `${state} Нова чи перевстановлена Windows: натисни Win+X → «Термінал» і встав туди команду з одноразовим кодом (не в терміналі Claude). Вона сама поставить, чого бракує: Node, Viber Desktop, розпізнавання тексту, автозапуск, і наприкінці скаже, що лишилось: увійти в WhatsApp і Telegram (QR-код) та у Viber Desktop. Що ще не готово, видно нижче в «Готовність до автопосту».` : `${state} Новий ПК чи інша система Linux: встанови одну командою з одноразовим кодом, а входи в WhatsApp, Telegram і Viber перенеси зашифрованим архівом із хмари: без QR-кодів.`} stacked>
       <div className="flex w-full min-w-0 flex-col gap-4">
+        {windows ? <RunnerReadinessSection runnerConnected={status.runnerConnected} /> : null}
         <section className="flex min-w-0 flex-col gap-2" aria-label="Встановити на новій системі">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="m-0 text-sm font-medium">Встановити на новій системі</h3>
