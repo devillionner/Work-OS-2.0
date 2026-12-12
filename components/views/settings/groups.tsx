@@ -13,7 +13,6 @@ import { BackupButton } from './backup-button';
 import { ConnectedPcsPanel } from './connected-pcs';
 import { DictionariesPanel } from './dictionaries-panel';
 import { GoalHistoryPanel } from './goal-history-panel';
-import { LeadToolsPanel } from './lead-tools-panel';
 import { RestorePanel } from './restore-panel';
 import { RunnerRow } from './runner-row';
 import { Group, Row } from './ui';
@@ -84,7 +83,7 @@ export function PlatformsGroup() {
   );
 }
 
-type ServicePanel = 'names' | 'csv' | 'leads' | 'pcs' | 'dictionaries' | null;
+type ServicePanel = 'names' | 'csv' | 'pcs' | 'dictionaries' | null;
 
 export function ServiceGroup() {
   const { refreshSnapshot, openRelease } = useShell();
@@ -104,9 +103,6 @@ export function ServiceGroup() {
       <Row label="Перенесення чатів" description="CSV переносить поточний стан чатів; повна історія зберігається у резервній копії.">
         <Button variant="outline" size="sm" onClick={() => setPanel('csv')}>CSV</Button>
       </Row>
-      <Row label="Ліди і чати" description="Підтягує чат-джерело наявним лідам і позначає ліди із заглушкою NoUserName* як «контакт невідомий»; кожну зміну підтверджуєте ви.">
-        <Button variant="outline" size="sm" onClick={() => setPanel('leads')}>Відкрити</Button>
-      </Row>
       <Row label="Довідники" description="Напрямки, теги й гілки скриптів Бібліотеки: перейменування, порядок, видалення.">
         <Button variant="outline" size="sm" onClick={() => setPanel('dictionaries')}>Відкрити</Button>
       </Row>
@@ -115,7 +111,6 @@ export function ServiceGroup() {
       </Row>
       <NamesPanel open={panel === 'names'} onClose={close} onChanged={refreshSnapshot} />
       <CsvPanel open={panel === 'csv'} onClose={close} onImported={refreshSnapshot} />
-      <LeadToolsPanel open={panel === 'leads'} onClose={close} />
       <ConnectedPcsPanel open={panel === 'pcs'} onOpenChange={toggle('pcs')} />
       <DictionariesPanel open={panel === 'dictionaries'} onOpenChange={toggle('dictionaries')} />
     </Group>
