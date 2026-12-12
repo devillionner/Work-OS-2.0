@@ -101,11 +101,3 @@ export function useRunnerNotice(code: string): string | null {
   return text;
 }
 
-/** Посилання «Відкрити вікно» Android: обробник workos-waydroid://show відкриває вікно лише за дією власника. */
-export function WaydroidWindowLink({ className }: { className?: string }) {
-  return (
-    <a href="workos-waydroid://show" className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), className)}>
-      Відкрити вікно
-    </a>
-  );
-}

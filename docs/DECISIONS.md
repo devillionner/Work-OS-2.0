@@ -381,3 +381,14 @@ vinext (App Router, сумісний з Next, на Vite + Cloudflare Workers) ·
 - `scripts/telegram-autopost-cdp.mjs#waitForOpenChat`: якщо назва чату 8 с не змінюється (поза `tgaddr`), стан віддається далі, і звірка назви дає `target_unconfirmed` («Не той чат») з побаченою назвою. Нічого не надсилається, як і раніше: без поля відправка неможлива, а невідповідна назва зупиняє задачу до будь-якої дії.
 - Перевірено: `node --check`, `similarTelegramTitle` для цієї пари — `false` (отже «Не той чат»), lint, typecheck, build. Не перевірено: прохід задачі через новий шлях наживо (runner оновиться сам).
 - Потрібно від власника: вставити в профіль чату справжнє посилання групи (у Telegram на телефоні: інфо групи → посилання).
+
+## 3.24.77 — 2026-12-12 — Прибрано Viber в Android з runner (агент)
+
+Рішення власника 2026-12-12: варіант Б з `docs/proposals/linux-runner.md`.
+- `scripts/viber-android.mjs` — тепер лише диспетчер (64 рядки замість ≈ 1 580): на Windows передає задачу у `platform/viber-desktop.mjs` як і раніше, на інших системах відповідає `viber_unsupported_platform` (довга пауза 5 хв). Назва файла, експорти й тип задачі `viber_android` лишились, щоб runner, пробна відправка, DO і сервер не змінювались.
+- Видалено: `hyprland-android-windows.mjs`, `work-os-waydroid-show.sh`, `work-os-hide-waydroid-icons.sh`, `runner-doctor.mjs` (перевіряв лише Android); прибрано з `EXTRA` пакета.
+- Linux: крок Waydroid з `install-runner.sh` (параметри `--arm`, `--android-windows`, `--skip-waydroid` приймаються мовчки), пункт «Показати Android» у GTK-треї, обробник `workos-waydroid://` і сервіс ховання ярликів (`install-whatsapp-runner-autostart.sh` прибирає їхні залишки; Waydroid і його дані не чіпає).
+- UI: тексти причин adb/Waydroid/ADBKeyBoard і `WaydroidWindowLink` прибрано; тексти `viber_unsupported_platform` і `viber_not_responding` переписано під Viber Desktop. Невідомий старий код показує загальний текст.
+- Не чіпали: `runner-transfer.mjs` (перенесення входів, варіант Б його не стосується), `lib/` (коди `android_error`, `adbkeyboard_disabled` у класифікаторі лишились, бекенд заморожений).
+- Перевірено: lint, typecheck, build; `node --check` змінених `.mjs`; `bash -n` обох `.sh`; `py_compile` трея; пакет runner збирається без видалених файлів.
+- Не перевірено: жива партія й пробна відправка Viber Desktop на ПК власника після самооновлення runner; runner на Linux (WhatsApp і Telegram) не запускався.

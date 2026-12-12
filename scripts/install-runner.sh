@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Встановлення runner Work OS на сучасний Linux однією командою: scripts/install-runner.sh
 # Підтримано: Arch/CachyOS/Manjaro/EndeavourOS (pacman), Fedora (dnf), Ubuntu/Debian/Mint (apt). Архітектура x86_64.
-# Кожен крок ідемпотентний: повторний запуск нічого не ламає й нічого не перевстановлює. root потрібен лише для пакетів, Waydroid і
-# фаєрвола: sudo питається один раз, перед кожною групою команд пояснюється навіщо.
+# Кожен крок ідемпотентний: повторний запуск нічого не ламає й нічого не перевстановлює. root потрібен лише для пакетів: sudo
+# питається один раз, перед кожною групою команд пояснюється навіщо. На Linux runner публікує у WhatsApp і Telegram; Viber працює
+# лише через Viber Desktop на Windows (з 3.24.77 гілки Viber в Android у Waydroid немає).
 #
 # Параметри:
 #   --check                      лише перевірка готовності (нічого не змінює)
@@ -11,15 +12,11 @@
 #   --site АДРЕСА                адреса сайту Work OS (звідси ж береться пакет runner і архів входів)
 #   --code КОД                   одноразовий код із «Налаштування → Сервіс → Runner на цьому ПК» (прив'язка без входу вручну)
 #   --restore                    запропонувати відновити входи з архіву в хмарі (з --code пропонується саме)
-#   --remove                     прибрати runner, сервіс і обробники посилань (входи й Waydroid-дані лишаються)
-#   --purge                      з --remove: прибрати ще профіль браузера runner, налаштування й стан (Waydroid-дані лишаються)
+#   --remove                     прибрати runner, сервіс і обробники посилань (входи лишаються)
+#   --purge                      з --remove: прибрати ще профіль браузера runner, налаштування й стан
 #   --browser opera|chrome|chromium|brave|install   який браузер використати (install — поставити Chromium/Chrome)
-#   --arm auto|houdini|ndk|skip  перекладач ARM для Waydroid (auto: Intel — houdini, AMD — ndk)
-#   --android-windows auto|hide|off|keep   що робити з вікнами Android (auto: Hyprland і KDE — ховати правилом, решта — вимкнути multi_windows)
-#   --skip-waydroid              не чіпати Waydroid і Viber (лише WhatsApp і Telegram)
 #   --url АДРЕСА                 те саме, що --site
-# Змінні для перевірок: OS_RELEASE_FILE (інший файл замість /etc/os-release), ADBKEYBOARD_SHA256 (інша контрольна сума APK),
-# APT_CACHE (інша команда замість apt-cache), WAYDROID_APT_LIST (інший шлях замість /etc/apt/sources.list.d/waydroid.list), ANDROID_WAIT_SECONDS.
+# Змінні для перевірок: OS_RELEASE_FILE (інший файл замість /etc/os-release).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -31,18 +28,10 @@ APPS="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 NODE_MIN_MAJOR=22
 NODE_MIN_MINOR=13
 CDP_PORT=9222
-WAYDROID_SCRIPT_URL="https://github.com/casualsnek/waydroid_script"
-WAYDROID_SCRIPT_COMMIT="48dbfaf34a6ddbe78688c530f9ba1c26522aafb2"
-ADBKEYBOARD_URL="https://github.com/senzhk/ADBKeyBoard/raw/master/ADBKeyboard.apk"
-ADBKEYBOARD_SHA256="${ADBKEYBOARD_SHA256:-e698adea5633135a067b038f9a0cf41baa4de09888713a81593fb2b9682cdc59}"
-ADBKEYBOARD_PACKAGE="com.android.adbkeyboard"
 
-MODE=install DRY=0 YES=0 RESTORE=0 CODE="" PURGE=0 RUNNER_TOKEN="" BROWSER_CHOICE="" ARM=auto ANDROID_WINDOWS=auto SKIP_WAYDROID=0
+MODE=install DRY=0 YES=0 RESTORE=0 CODE="" PURGE=0 RUNNER_TOKEN="" BROWSER_CHOICE=""
 WORK_OS_URL="${WORK_OS_URL:-https://work-os-2-staging.devillionner.workers.dev}"
 FAMILY="" SUDO_READY=0 PROBLEMS=0
-WAYDROID_APT_LIST="${WAYDROID_APT_LIST:-/etc/apt/sources.list.d/waydroid.list}"
-WAYDROID_APT_KEY="${WAYDROID_APT_KEY:-/usr/share/keyrings/waydroid.gpg}"
-APT_CACHE="${APT_CACHE:-apt-cache}"
 
 if [ -t 1 ]; then G=$'\033[32m' R=$'\033[31m' Y=$'\033[33m' B=$'\033[1m' N=$'\033[0m'; else G="" R="" Y="" B="" N=""; fi
 say()  { printf '%s\n' "$*"; }
@@ -64,7 +53,7 @@ INSTALL_STARTED=0
 on_exit() { local code=$?; [ "$code" != 0 ] && [ "$INSTALL_STARTED" = 1 ] && [ "$MODE" = install ] && [ "$DRY" != 1 ] && resume_hint >&2; return 0; }
 trap on_exit EXIT
 
-usage() { sed -n 2,24p "$0"; }
+usage() { sed -n 2,19p "$0"; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -77,9 +66,9 @@ while [ $# -gt 0 ]; do
     --purge) PURGE=1;;
     --site) WORK_OS_URL="${2:?}"; shift;;
     --browser) BROWSER_CHOICE="${2:?}"; shift;;
-    --arm) ARM="${2:?}"; shift;;
-    --android-windows) ANDROID_WINDOWS="${2:?}"; shift;;
-    --skip-waydroid) SKIP_WAYDROID=1;;
+    # Параметри Waydroid до 3.24.77: приймаються мовчки, щоб старі команди встановлення не падали.
+    --arm|--android-windows) shift;;
+    --skip-waydroid) ;;
     --url) WORK_OS_URL="${2:?}"; shift;;
     -h|--help) usage; exit 0;;
     *) die "невідомий параметр: $1 (див. --help)";;
@@ -153,8 +142,7 @@ pkg_install() { # лише відсутні пакети
 
 pkgs_base()  { case "$FAMILY" in arch|fedora) echo "curl xdg-utils util-linux tar";; debian) echo "curl xdg-utils util-linux tar ca-certificates";; esac; }
 pkgs_tray()  { case "$FAMILY" in arch) echo "python-gobject gtk3 libayatana-appindicator";; fedora) echo "python3-gobject gtk3 libayatana-appindicator-gtk3";; debian) echo "python3-gi gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1";; esac; }
-pkgs_python() { case "$FAMILY" in arch) echo "python python-pip";; fedora) echo "python3 python3-pip";; debian) echo "python3 python3-venv python3-pip";; esac; }
-pkgs_waydroid() { case "$FAMILY" in arch|fedora) echo "waydroid android-tools";; debian) echo "waydroid adb";; esac; }
+pkgs_python() { case "$FAMILY" in arch) echo "python";; fedora|debian) echo "python3";; esac; }
 
 # --- Node ------------------------------------------------------------------------------------------------------------------
 node_ok() {
@@ -270,249 +258,11 @@ DESK
   ok "Браузер: $bin, окремий профіль $profile (налаштування: $CONF_FILE)"
 }
 
-# --- Waydroid --------------------------------------------------------------------------------------------------------------
-APT_CANDIDATE_VERSION=""
-# Чи дає apt кандидата на пакет (з будь-якого підключеного репозиторію).
-apt_has_candidate() {
-  local out v
-  out="$($APT_CACHE policy "$1" 2>/dev/null || true)"
-  v="$(printf '%s\n' "$out" | awk '/Candidate:/{print $2; exit}')"
-  [ -n "$v" ] && [ "$v" != "(none)" ] || return 1
-  APT_CANDIDATE_VERSION="$v"
-}
-# Чи є кандидат у репозиторії, що не repo.waydro.id (тобто дистрибутив постачає пакет сам).
-apt_distro_has() {
-  # awk читає весь вивід (grep -q завершується раніше, а pipefail тоді вважає конвеєр невдалим).
-  $APT_CACHE policy "$1" 2>/dev/null | awk '/^[ \t]+[0-9]+ https?:\/\// && !/waydro\.id/ {found=1} END {exit !found}'
-}
-# `apt install waydroid adb` впав, а в системі лишився repo.waydro.id від попереднього запуску інсталятора, хоча дистрибутив має власний Waydroid:
-# пакети двох джерел конфліктують. Пояснюємо людською мовою й, якщо дозволите, прибираємо репозиторій і ключ та повторюємо.
-waydroid_install_conflict() {
-  [ "$FAMILY" = debian ] && [ -f "$WAYDROID_APT_LIST" ] && apt_distro_has waydroid || return 1
-  say ""
-  say "  Не вдалося встановити Waydroid: у системі підключено сторонній репозиторій repo.waydro.id ($WAYDROID_APT_LIST), а ваш дистрибутив має власний Waydroid."
-  say "  Пакети двох джерел конфліктують між собою (зокрема libgbinder). Найнадійніше прибрати repo.waydro.id і ставити Waydroid з репозиторію дистрибутива."
-  local answer; answer="$(ask "Прибрати repo.waydro.id (файл $WAYDROID_APT_LIST і ключ) і повторити?" "y")"
-  case "$answer" in y|Y|yes|так|Так|т|Т) ;; *) say "  Нічого не змінено. Прибрати вручну: sudo rm $WAYDROID_APT_LIST $WAYDROID_APT_KEY && sudo apt update"; return 1;; esac
-  why_root "прибрати репозиторій repo.waydro.id і його ключ, оновити список пакетів"
-  as_root rm -f "$WAYDROID_APT_LIST" "$WAYDROID_APT_KEY"
-  as_root apt-get update -qq
-  pkg_install $(pkgs_waydroid)
-}
-
-waydroid_running() { have waydroid && waydroid status 2>/dev/null | grep -qi 'Session:.*RUNNING'; }
-wait_session() { local i; for i in $(seq 1 90); do waydroid_running && return 0; sleep 1; done; return 1; }
-start_session() {
-  waydroid_running && return 0
-  [ "$DRY" = 1 ] && { say "    [dry-run] waydroid session start"; return 0; }
-  (nohup waydroid session start >/dev/null 2>&1 &)
-  wait_session || { bad "сесія Waydroid не запустилась за 90 с (потрібен графічний вхід у систему: Wayland або X11)"; return 1; }
-}
-
-detect_android_policy() {
-  [ "$ANDROID_WINDOWS" != auto ] && { echo "$ANDROID_WINDOWS"; return; }
-  local desk="${XDG_CURRENT_DESKTOP:-}${DESKTOP_SESSION:-}"
-  if [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ] || printf '%s' "$desk" | grep -qi hyprland; then echo hide-hyprland
-  elif printf '%s' "$desk" | grep -qi 'kde\|plasma'; then echo hide-kde
-  else echo off; fi
-}
-
-install_kwin_rule() {
-  local kw kr
-  kw="$(command -v kwriteconfig6 || command -v kwriteconfig5 || true)"; kr="$(command -v kreadconfig6 || command -v kreadconfig5 || true)"
-  [ -n "$kw" ] || { warn "kwriteconfig не знайдено: правило KWin не створено, вимикаю multi_windows"; return 1; }
-  if grep -qs 'Work OS: вікна Android' "${XDG_CONFIG_HOME:-$HOME/.config}/kwinrulesrc"; then ok "правило KWin для вікон Android уже є"; return 0; fi
-  [ "$DRY" = 1 ] && { say "    [dry-run] додати правило KWin: вікна waydroid.* без фокусу, не в панелі завдань"; return 0; }
-  local count rules id=work-os-android
-  count="$("$kr" --file kwinrulesrc --group General --key count 2>/dev/null || echo 0)"; count="${count:-0}"
-  rules="$("$kr" --file kwinrulesrc --group General --key rules 2>/dev/null || true)"
-  "$kw" --file kwinrulesrc --group General --key count "$((count + 1))"
-  "$kw" --file kwinrulesrc --group General --key rules "${rules:+$rules,}$id"
-  local kv
-  for kv in "Description=Work OS: вікна Android" "wmclass=^waydroid\\..*" "wmclasscomplete=false" "wmclassmatch=3" \
-            "skiptaskbar=true" "skiptaskbarrule=2" "skippager=true" "skippagerrule=2" "skipswitcher=true" "skipswitcherrule=2" \
-            "acceptfocus=false" "acceptfocusrule=2" "minimize=true" "minimizerule=2"; do
-    "$kw" --file kwinrulesrc --group "$id" --key "${kv%%=*}" "${kv#*=}"
-  done
-  (have qdbus6 && qdbus6 org.kde.KWin /KWin reconfigure || have qdbus && qdbus org.kde.KWin /KWin reconfigure) >/dev/null 2>&1 || warn "перезапустіть KWin (kwin --replace) або вийдіть і увійдіть, щоб правило почало діяти"
-  ok "правило KWin додано (вікна Android не беруть фокус і не потрапляють у панель завдань)"
-}
-
-firewall_rules() {
-  if have ufw && systemctl is-active --quiet ufw 2>/dev/null; then
-    why_root "дозволити мережу Android (інтерфейс waydroid0) у ufw: без цього Viber не має інтернету"
-    as_root ufw allow in on waydroid0; as_root ufw route allow in on waydroid0; as_root ufw route allow out on waydroid0
-    ok "ufw: waydroid0 дозволено"
-  elif have firewall-cmd && systemctl is-active --quiet firewalld 2>/dev/null; then
-    why_root "додати waydroid0 до довіреної зони firewalld"
-    as_root firewall-cmd --permanent --zone=trusted --add-interface=waydroid0; as_root firewall-cmd --reload
-    ok "firewalld: waydroid0 у довіреній зоні"
-  else ok "фаєрвол не активний: окремих правил не потрібно"; fi
-}
-
-# adb до Android у Waydroid: адреса береться зі стану сесії, ключ хоста дописується в adb_keys без root (тека належить користувачеві).
-android_adb() {
-  local ip serial
-  ip="$(waydroid status 2>/dev/null | awk '/IP address/{print $NF}' | head -1)"
-  [ -n "$ip" ] || return 1
-  serial="$ip:5555"
-  local keys="$HOME/.local/share/waydroid/data/misc/adb/adb_keys"
-  if [ -f "$HOME/.android/adbkey.pub" ] && [ -d "$(dirname "$keys")" ] && ! grep -qF "$(cut -d' ' -f1 "$HOME/.android/adbkey.pub")" "$keys" 2>/dev/null; then cat "$HOME/.android/adbkey.pub" >> "$keys"; fi
-  adb connect "$serial" >/dev/null 2>&1 || true
-  adb -s "$serial" "$@"
-}
-
-# Android у Waydroid після `waydroid session start` ще хвилину-дві вантажиться: поки `sys.boot_completed` не 1 і adb не `device`, `adb install` падає.
-android_ready() {
-  [ "$(android_adb get-state 2>/dev/null | tr -d '\r')" = device ] && [ "$(android_adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]
-}
-wait_android() { # wait_android секунд
-  local limit="$1" waited=0
-  android_ready && return 0
-  say "  Чекаю, поки Android у Waydroid завантажиться й adb підключиться (до $((limit / 60 > 0 ? limit / 60 : 1)) хв; перший запуск довгий)…"
-  while [ "$waited" -lt "$limit" ]; do sleep 3; waited=$((waited + 3)); android_ready && return 0; done
-  return 1
-}
-
-# Встановлена клавіатура Android не вважає доступною, поки її не ввімкнено: `ime list -s` її не показує, а `ime set` мовчки не діє.
-enable_adbkeyboard() {
-  [ "$DRY" = 1 ] && return 0
-  android_adb shell ime enable "${ADBKEYBOARD_PACKAGE}/.AdbIME" >/dev/null 2>&1 || true
-  if android_adb shell ime list -s 2>/dev/null | grep -q "${ADBKEYBOARD_PACKAGE}/.AdbIME"; then ok "ADBKeyBoard ввімкнено в Android"
-  else warn "ADBKeyBoard встановлено, але не ввімкнено: runner спробує сам, інакше: adb shell ime enable ${ADBKEYBOARD_PACKAGE}/.AdbIME"; fi
-}
-
-# Тиша на Android: звук відправки Viber і сповіщення не мають лунати на ПК (runner робить те саме сам, це лише перший раз).
-mute_android() {
-  [ "$DRY" = 1 ] && return 0
-  local n cur
-  for n in 1 2 3 5; do
-    cur="$(android_adb shell cmd media_session volume --stream "$n" --get 2>/dev/null | sed -n 's/.*volume is \([0-9]*\).*/\1/p' | head -1)"
-    [ "$cur" = 0 ] || android_adb shell cmd media_session volume --stream "$n" --set 0 >/dev/null 2>&1 || true
-  done
-  for n in sound_effects_enabled dtmf_tone lockscreen_sounds_enabled; do
-    [ "$(android_adb shell settings get system "$n" 2>/dev/null | tr -d '\r')" = 0 ] || android_adb shell settings put system "$n" 0 >/dev/null 2>&1 || true
-  done
-  [ "$(android_adb shell settings get global zen_mode 2>/dev/null | tr -d '\r')" = 1 ] || android_adb shell cmd notification set_dnd priority >/dev/null 2>&1 || true
-  ok "Звуки Android вимкнено (runner підтримує це сам)"
-}
-
-install_adbkeyboard() {
-  [ "$DRY" = 1 ] && { say "    [dry-run] дочекатись завантаження Android (sys.boot_completed=1, adb device), завантажити ADBKeyboard.apk, перевірити SHA-256 ${ADBKEYBOARD_SHA256:0:12}…, adb install"; return 0; }
-  local apk="$DATA_DIR/ADBKeyboard.apk" limit="${ANDROID_WAIT_SECONDS:-120}"
-  if wait_android "$limit" && android_adb shell pm list packages 2>/dev/null | grep -q "package:${ADBKEYBOARD_PACKAGE}"; then ok "ADBKeyBoard уже встановлено"; enable_adbkeyboard; mute_android; return 0; fi
-  mkdir -p "$DATA_DIR"
-  curl -fsSL "$ADBKEYBOARD_URL" -o "$apk" || { bad "не вдалося завантажити ADBKeyBoard з $ADBKEYBOARD_URL"; return 1; }
-  local actual; actual="$(sha256sum "$apk" | cut -d' ' -f1)"
-  if [ "$actual" != "$ADBKEYBOARD_SHA256" ]; then
-    bad "контрольна сума ADBKeyboard.apk не збігається (очікувалась ${ADBKEYBOARD_SHA256:0:16}…, отримано ${actual:0:16}…). Не встановлюю. Якщо ви перевірили файл вручну: ADBKEYBOARD_SHA256=${actual} $0"
-    rm -f "$apk"; return 1
-  fi
-  # Дві спроби: після першої (Android міг ще не прийняти ключ adb) ще чекаємо готовності.
-  local attempt
-  for attempt in 1 2; do
-    if wait_android "$limit" && android_adb install -r "$apk" >/dev/null 2>&1; then
-      ok "ADBKeyBoard встановлено (контрольну суму перевірено)"; rm -f "$apk"
-      enable_adbkeyboard
-      mute_android
-      return 0
-    fi
-    [ "$attempt" = 1 ] && { warn "adb ще не прийняв встановлення, пробую вдруге"; limit=60; sleep 5; }
-  done
-  bad "не вдалося встановити ADBKeyBoard: Android ще не готовий або adb не авторизований. Файл збережено: $apk"
-  say "    Повторіть, коли Android завантажиться (waydroid status показує RUNNING і IP):"
-  say "      $ROOT/scripts/install-runner.sh --site $WORK_OS_URL --restore"
-  say "    або лише цей крок: adb connect \$(waydroid status | awk '/IP address/{print \$NF}'):5555 && adb install -r $apk"
-  return 1
-}
-
-step_waydroid() {
-  step "3. Waydroid (Android для Viber)"
-  if [ "$SKIP_WAYDROID" = 1 ]; then warn "пропущено (--skip-waydroid): Viber працювати не буде"; do_restore; return; fi
-  [ "$(uname -m)" = x86_64 ] || { warn "Waydroid автоматично налаштовується лише на x86_64"; do_restore; return; }
-  if ! grep -qw binder /proc/filesystems 2>/dev/null && [ ! -e /dev/binderfs ] && ! lsmod 2>/dev/null | grep -q binder; then
-    warn "у ядрі не видно binder: Waydroid його потребує."
-    case "$FAMILY" in
-      debian) say "    Спробую: sudo apt install linux-modules-extra-$(uname -r)"; why_root "модуль binder для ядра"; as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y "linux-modules-extra-$(uname -r)" || true;;
-      arch) say "    Arch: використайте ядро з binder (linux-zen, linux-cachyos) або пакет binder_linux-dkms.";;
-      fedora) say "    Fedora: потрібне ядро з CONFIG_ANDROID_BINDERFS (стандартне має); перезавантажте систему після встановлення Waydroid.";;
-    esac
-  fi
-  # repo.waydro.id потрібен лише там, де дистрибутив сам не дає Waydroid (Ubuntu/Debian). Дистрибутиви, що постачають власний пакет (PikaOS: ppa.pika-os.com),
-  # з ним конфліктують (libgbinder/libgbinder1), тож є кандидат — ставимо з дистрибутива.
-  if [ "$FAMILY" = debian ] && ! pkg_present waydroid; then
-    if apt_has_candidate waydroid; then
-      ok "Waydroid є в репозиторіях дистрибутива (${APT_CANDIDATE_VERSION}): ставлю звідти, repo.waydro.id не додаю"
-    else
-      why_root "підключити офіційний репозиторій Waydroid (repo.waydro.id), у стандартних репозиторіях Ubuntu/Debian його немає"
-      ensure_sudo; [ "$DRY" = 1 ] && say "    [dry-run] curl -s https://repo.waydro.id | sudo bash" || curl -fsSL https://repo.waydro.id | sudo bash
-    fi
-  fi
-  why_root "встановити Waydroid і adb"
-  # shellcheck disable=SC2046
-  if ! pkg_install $(pkgs_waydroid); then
-    waydroid_install_conflict || die "не вдалося встановити Waydroid і adb"
-  fi
-  if [ -f /var/lib/waydroid/waydroid.cfg ]; then ok "образ Waydroid уже ініціалізовано"; else
-    why_root "завантажити й розгорнути образ Android (GAPPS: з Google Play, звідти ставиться Viber), кілька гігабайт"
-    as_root waydroid init -s GAPPS -f
-  fi
-  why_root "запустити службу контейнера Waydroid"
-  as_root systemctl enable --now waydroid-container.service
-  firewall_rules
-
-  do_restore
-
-  local arm="$ARM"
-  if [ "$arm" = auto ]; then
-    case "$(grep -m1 'vendor_id' /proc/cpuinfo 2>/dev/null)" in *AuthenticAMD*) arm=ndk;; *) arm=houdini;; esac
-  fi
-  if [ "$arm" != skip ]; then
-    local overlay=/var/lib/waydroid/overlay/system/lib64
-    if ls "$overlay"/libhoudini.so "$overlay"/libndk_translation.so >/dev/null 2>&1; then ok "перекладач ARM уже встановлено"; else
-      say "  Перекладач ARM ($arm) потрібен, бо Viber — ARM-застосунок. Використовую waydroid_script (комміт ${WAYDROID_SCRIPT_COMMIT:0:8})."
-      why_root "встановити перекладач ARM у образ Android"
-      local ws="$DATA_DIR/waydroid_script"
-      if [ ! -f "$ws/main.py" ]; then
-        # Без git: архів саме цього комміту (він і задає вміст; адреса з хешем не міняється).
-        run mkdir -p "$ws"
-        if [ "$DRY" = 1 ]; then say "    [dry-run] завантажити waydroid_script@${WAYDROID_SCRIPT_COMMIT:0:8} і розпакувати в $ws"; else
-          curl -fsSL "$WAYDROID_SCRIPT_URL/archive/$WAYDROID_SCRIPT_COMMIT.tar.gz" | tar -xz -C "$ws" --strip-components=1 || die "не вдалося завантажити waydroid_script"
-        fi
-      fi
-      [ -d "$ws/venv" ] || run python3 -m venv "$ws/venv"
-      run "$ws/venv/bin/pip" install --quiet -r "$ws/requirements.txt"
-      as_root "$ws/venv/bin/python" "$ws/main.py" install "$([ "$arm" = ndk ] && echo libndk || echo libhoudini)"
-    fi
-  fi
-
-  [ -f "$HOME/.android/adbkey" ] || { run mkdir -p "$HOME/.android"; run adb keygen "$HOME/.android/adbkey"; }
-  start_session || return 0
-  if [ "$DRY" != 1 ]; then
-    waydroid prop set persist.waydroid.suspend false >/dev/null 2>&1 && ok "persist.waydroid.suspend = false"
-    local policy; policy="$(detect_android_policy)"
-    case "$policy" in
-      hide-hyprland) ok "Hyprland: runner сам ховає вікна Android (правило ставиться під час роботи адаптера)";;
-      hide-kde) install_kwin_rule || { waydroid prop set persist.waydroid.multi_windows false >/dev/null 2>&1; warn "multi_windows вимкнено"; };;
-      off) waydroid prop set persist.waydroid.multi_windows false >/dev/null 2>&1 && warn "multi_windows вимкнено: Android працює одним вікном, яке не з'являється саме. Розмір вікна інший, ніж у режимі за замовчуванням: перевірте автопост Viber на 2–3 чатах";;
-      keep) warn "вікна Android лишено як є: під час автопосту вони можуть з'являтись на робочому столі";;
-    esac
-    install_adbkeyboard || true
-    if waydroid app list 2>/dev/null | grep -q 'com.viber.voip'; then ok "Viber встановлено"; else
-      warn "Viber ще не встановлено."
-      say "    1) відкрийте вікно Android: waydroid show-full-ui"
-      say "    2) у Google Play (увійдіть в обліковий запис Google) встановіть Viber"
-      say "    3) активуйте Viber як додатковий пристрій: у Viber на телефоні «Налаштування → Додати пристрій» і відскануйте QR зі вікна Android"
-      say "    Після цього повторіть: $0 --check"
-    fi
-  fi
-}
-
 # --- Трей, сервіс, обробники, прив'язка ---------------------------------------------------------------------------------------
 step_service() {
   step "4. Трей, автозапуск і обробники посилань"
   run "$ROOT/scripts/install-whatsapp-runner-autostart.sh"
-  ok "сервіс work-os-runner-tray.service і обробники workos-runner:// та workos-waydroid:// встановлено"
+  ok "сервіс work-os-runner-tray.service і обробник workos-runner:// встановлено"
   if [ "${XDG_CURRENT_DESKTOP:-}" != "${XDG_CURRENT_DESKTOP/GNOME/}" ]; then
     warn "GNOME: іконка трея потребує розширення AppIndicator (gnome-shell-extension-appindicator); без нього runner працює, але іконки не видно"
   fi
@@ -552,7 +302,7 @@ step_enroll() {
 do_restore() {
   [ "$RESTORE" = 1 ] || [ -n "$CODE" ] || return 0
   step "Відновлення входів з архіву"
-  if [ "$DRY" = 1 ]; then say "    [dry-run] перевірити архів у хмарі й, якщо він є, відновити (профіль браузера, дані Android)"; return 0; fi
+  if [ "$DRY" = 1 ]; then say "    [dry-run] перевірити архів у хмарі й, якщо він є, відновити (профіль браузера runner)"; return 0; fi
   local token="${RUNNER_TOKEN:-}"
   if [ -z "$token" ] && [ -f "$CONF_FILE" ]; then token="$(grep '^WORK_OS_EXECUTOR_TOKEN=' "$CONF_FILE" | head -1 | cut -d= -f2- | tr -d "'\"")"; fi
   [ -n "$token" ] || { warn "немає токена runner: відновлення пропущено (запустіть із --code)"; return 0; }
@@ -562,8 +312,8 @@ do_restore() {
   local code=$?
   set -e
   case "$code" in
-    0) ok "входи відновлено: WhatsApp, Telegram і Viber без QR";;
-    3) say "  Архіву в хмарі немає (це перший ПК). Після встановлення увійдіть у WhatsApp Web (QR) і Telegram Web у вікні браузера runner; Viber активується з телефона.";;
+    0) ok "входи відновлено: WhatsApp і Telegram без QR";;
+    3) say "  Архіву в хмарі немає (це перший ПК). Після встановлення увійдіть у WhatsApp Web (QR) і Telegram Web у вікні браузера runner.";;
     4) warn "відновлення пропущено за вашим вибором";;
     *) warn "відновлення не завершилось (код $code): runner працюватиме, але входи доведеться зробити вручну; повторити: $0 --restore";;
   esac
@@ -579,7 +329,7 @@ do_remove() {
     rm -rf "$CONF_DIR" "$STATE_DIR" "$HOME/.local/share/work-os-runner-browser"
     ok "налаштування, стан і профіль браузера runner прибрано"
   else
-    say "  Входи (профіль браузера runner), налаштування й дані Waydroid лишено. Прибрати ще й їх: --remove --purge (Waydroid-дані вручну: ~/.local/share/waydroid)."
+    say "  Входи (профіль браузера runner) і налаштування лишено. Прибрати ще й їх: --remove --purge."
   fi
   case "$ROOT" in "$DATA_DIR"/*) rm -rf "$ROOT"; ok "runner видалено: $ROOT";; *) say "  Теку $ROOT не видаляю (це не встановлення з сайту): видаліть її самі, якщо вона не потрібна.";; esac
 }
@@ -604,13 +354,6 @@ PY
   local status_file="$STATE_DIR/runner-status.json" state=""
   [ -f "$status_file" ] && state="$(python3 -c "import json,sys;print(json.load(open(sys.argv[1])).get('state',''))" "$status_file" 2>/dev/null || true)"
   case "$state" in ready|working) ok "runner підключений до Work OS (стан: $state)";; "") bad "runner не запущено (немає $status_file) → systemctl --user start work-os-runner-tray.service";; *) bad "runner: стан «$state» (див. $STATE_DIR/whatsapp-runner.log; без токена — увійдіть у Work OS у браузері runner)";; esac
-  if [ "$SKIP_WAYDROID" = 1 ]; then warn "Waydroid пропущено"; elif ! have waydroid; then bad "Waydroid не встановлено → scripts/install-runner.sh"; else
-    local out
-    out="$(cd "$ROOT" && node scripts/runner-doctor.mjs 2>/dev/null | tail -1 || true)"
-    if printf '%s' "$out" | grep -q '"status":"ready"'; then ok "Android, Viber і клавіатура готові (та сама перевірка, що в картці автопосту)"
-    elif printf '%s' "$out" | grep -Eq '"reason":"(waydroid_not_running|waydroid_frozen|android_unreachable)"'; then warn "Android у Waydroid зараз не запущено: адаптер Viber сам запустить його перед партією (або: waydroid session start)"
-    else bad "Viber: $(printf '%s' "$out" | python3 -c "import json,sys;d=json.load(sys.stdin);print(d.get('text')+' ['+str(d.get('reason'))+']')" 2>/dev/null || echo 'перевірка не відповіла') → scripts/install-runner.sh або картка Viber у Work OS"; fi
-  fi
   if [ "$PROBLEMS" = 0 ]; then printf '\n%sУсе готове.%s\n' "$G" "$N"; else printf '\n%sПотребує уваги: %s%s\n' "$R" "$PROBLEMS" "$N"; [ "$MODE" = install ] && resume_hint; return 1; fi
 }
 
@@ -626,7 +369,7 @@ say "Work OS: встановлення runner. Адреса Work OS: $WORK_OS_UR
 step_base
 step_enroll
 step_browser
-step_waydroid
+do_restore
 step_service
 step_bind
 [ "$DRY" = 1 ] || { sleep 3; check_all || true; }
