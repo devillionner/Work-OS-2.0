@@ -582,10 +582,15 @@ function feedState(messages, caption) {
   return { lastMatch: Boolean(last && fullKey(last.text) === key), count: messages.filter((m) => fullKey(m.text) === key).length };
 }
 
-/** Підтвердження: найновіше повідомлення стрічки — наш підпис, і воно нове (до відправки найновішим був інший текст, або копій стало більше). */
+/**
+ * Підтвердження: у стрічці з'явилась нова копія нашого підпису — або вона найновіша (до відправки найновішим був інший текст), або копій
+ * повних збігів стало більше, ніж до відправки. Друге — для активних чатів (перевізники, барахолки): хтось пише одразу після нас, наше вже не
+ * найнижче, і без цього підтвердження чекало 111 с і давало хибне send_not_confirmed (2026-12-11, 3 з 74). Стрічка щоразу прокручується
+ * донизу, тож старі копії з неї лише виходять, а не входять: зростання лічильника дає тільки нове повідомлення.
+ */
 async function confirmOwn(caption, before, timeoutMs) {
   if (fullKey(caption).length < 6) throw new DesktopStop('send_not_confirmed', 'after', 'підпис надто короткий, щоб знайти його в стрічці');
-  const found = await waitFor(async () => feedState(await feed(), caption), (s) => s.lastMatch && (!before.lastMatch || s.count > before.count), timeoutMs, 2500);
+  const found = await waitFor(async () => feedState(await feed(), caption), (s) => s.count > before.count || (s.lastMatch && !before.lastMatch), timeoutMs, 2500);
   if (!found) throw new DesktopStop('send_not_confirmed', 'after', `найновіше повідомлення в чаті не стало нашим «${String(caption).slice(0, 30)}»`);
 }
 
