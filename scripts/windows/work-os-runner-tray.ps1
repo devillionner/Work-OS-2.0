@@ -433,6 +433,18 @@ function Invoke-MaybeUpdate([string]$state) {
         $script:Sig = $new; $script:ChangedAt = $now
         $script:WatchedList = Get-WatchedFiles
     }
+    # Оновлення, що змінило лише файли поза графом імпортів (lib\app-meta.ts, RUNNER-PACKAGE.json; релізи лише сайту), підпису не міняє,
+    # а runner після «applied» повертає задачі автопосту в чергу, доки його не перезапустять (12.12: 3.24.66 застряг так на години).
+    # Тож перезапуск і тоді, коли runner сам каже «applied», а версія на диску новіша за ту, що працює. 120 с після старту — запас,
+    # поки новий runner не перепише runner-status.json (інакше старий стан дав би повторний перезапуск).
+    if ($script:ChangedAt -eq $null -and $state -ne 'working') {
+        $phase = ''
+        try { if ($script:Update) { $phase = [string]$script:Update.phase } } catch { }
+        $disk = Get-AppVersion
+        if ($phase -eq 'applied' -and $disk -and $script:RunningVersion -and $disk -ne $script:RunningVersion -and ($now - $script:StartedAt).TotalSeconds -gt 120) {
+            $script:ChangedAt = $now.AddSeconds(-$UpdateQuietSeconds - 1)
+        }
+    }
     if ($script:ChangedAt -eq $null -or ($now - $script:ChangedAt).TotalSeconds -lt $UpdateQuietSeconds -or $state -eq 'working') { return }
     $script:ChangedAt = $null
     $version = Get-AppVersion
