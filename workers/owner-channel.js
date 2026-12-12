@@ -70,7 +70,7 @@ import { loadRun, loadSourceFeedback, loadTelegramGroups, saveRun, saveSourceFee
 /** @typedef {'browser'|'runner'|'standby'} ChannelKind */
 /** @typedef {'discovery'} GenericProcessName */
 /** @typedef {{running: boolean, params: unknown, updatedAt: number}} GenericProcessState */
-/** @typedef {{userId: string|null, processes: Record<GenericProcessName, GenericProcessState>, waitingCheckBatch: import('../lib/chats/whatsapp-waiting-check.ts').WaitingCheckBatchState|null, autopostCurrentJobId?: string|null, autopostClaimedAt?: number, autopostLanes?: Record<string, {jobId: string, claimedAt: number, current: {send: boolean, startedAt: number, platform: string}}|undefined>, autopostWatchAt?: number, runnerConnectedAt?: number, autopostPaused?: Record<string, number>, autopostCurrent?: {telegramSend: boolean, startedAt: number, platform?: string}, telegramPace?: {intervalSeconds:number, nextAt:number}, autopostPace?: Record<string, {intervalSeconds:number, nextAt:number}>, autopostStatus?: Record<string, {state:string, reason:string|null, text:string, identity?:string|null, until:number|null}>, viberStatus?: {state:string, reason:string|null, text:string}, autopostTrace?: {at:number, text:string}[], discoveryCurrentTask: import('../lib/chat-discovery/executor.ts').DiscoveryExecutorTask|null, runnerLastSeenAt: number|null, runnerOnline?: boolean, runnerVersion?: string, runnerOs?: string, runnerNotices?: Record<string, string>, autopostBatchOpen?: Record<string, number>, autopostQueueDate?: string, discoveryQueued?: boolean, runnerActive?: boolean, discoveryRunJob?: {kind:'candidate', candidateId:string, runId:string}|{kind:'source', runId:string, cursor:number}|null, discoveryRunCandidatesBlockedUntil?: number, discoveryRunWakeAt?: number|null, discoverySourceActivity?: string|null}} OwnerChannelState */
+/** @typedef {{userId: string|null, processes: Record<GenericProcessName, GenericProcessState>, waitingCheckBatch: import('../lib/chats/whatsapp-waiting-check.ts').WaitingCheckBatchState|null, autopostCurrentJobId?: string|null, autopostClaimedAt?: number, autopostLanes?: Record<string, {jobId: string, claimedAt: number, current: {send: boolean, startedAt: number, platform: string}}|undefined>, autopostWatchAt?: number, runnerConnectedAt?: number, autopostPaused?: Record<string, number>, autopostCurrent?: {telegramSend: boolean, startedAt: number, platform?: string}, telegramPace?: {intervalSeconds:number, nextAt:number}, autopostPace?: Record<string, {intervalSeconds:number, nextAt:number}>, autopostStatus?: Record<string, {state:string, reason:string|null, text:string, identity?:string|null, until:number|null}>, viberStatus?: {state:string, reason:string|null, text:string}, autopostTrace?: {at:number, text:string}[], discoveryCurrentTask: import('../lib/chat-discovery/executor.ts').DiscoveryExecutorTask|null, runnerLastSeenAt: number|null, runnerOnline?: boolean, runnerVersion?: string, runnerOs?: string, runnerNotices?: Record<string, string>, autopostBatchOpen?: Record<string, number>, autopostQueueDate?: string, discoveryQueued?: boolean, runnerActive?: boolean, discoveryRunJob?: {kind:'candidate', candidateId:string, runId:string, dispatchedAt?:number}|{kind:'source', runId:string, cursor:number, dispatchedAt?:number}|null, discoveryRunCandidatesBlockedUntil?: number, discoveryRunWakeAt?: number|null, discoverySourceActivity?: string|null}} OwnerChannelState */
 
 const STORAGE_KEY = 'state';
 // Останній крок автопосту за платформами (лише для hello нових сторінок) і скільки він лишається актуальним.
@@ -534,7 +534,7 @@ export class OwnerChannel {
     if (message.type === 'check_status') { this.broadcast('runner', { type: 'check_status' }); return; }
     // Після підключення runner каже, які задачі автопосту в нього справді в роботі: те, що DO видав раніше й чого runner не знає (завдання
     // пішло в мертвий сокет під час розриву зв'язку), повертається в чергу, а не чекає кінця оренди.
-    if (message.type === 'runner_state' && Array.isArray(message.active)) return this.handleRunnerState(message.active.map(String));
+    if (message.type === 'runner_state' && Array.isArray(message.active)) return this.handleRunnerState(message.active.map(String), typeof message.discovery === 'boolean' ? message.discovery : null);
     // Runner повідомляє свою версію (і що його щойно перезапустила іконка в треї після зміни коду): браузерам йде «Runner оновлено до …».
     if (message.type === 'runner_info') {
       const version = String(message.version || '').slice(0, 20);
@@ -935,9 +935,26 @@ export class OwnerChannel {
    * до нього не дійшли (сокет був мертвий): повертаємо їх у чергу й видаємо знову.
    * @param {string[]} active
    */
-  async handleRunnerState(active) {
+  /**
+   * @param {string[]} active
+   * @param {boolean|null} discoveryBusy
+   */
+  async handleRunnerState(active, discoveryBusy = null) {
     const state = await this.readState();
     if (!state.userId) return;
+    // Крок автопошуку, виданий старому з'єднанню: трей перезапускає runner (оновлення), новий підключається раніше, ніж DO обробить
+    // закриття старого сокета, тож releaseOrphanedTasks не спрацьовує, а пізніше закриття бачить відкритий runner і теж нічого не
+    // звільняє — партія стояла (13.12 01:51, крок 389). Новий runner каже, що кроку автопошуку в нього немає: видане до його
+    // підключення забуваємо й видаємо знову.
+    const job = state.discoveryRunJob;
+    if (discoveryBusy === false && job && (job.dispatchedAt ?? 0) < (state.runnerConnectedAt ?? 0)) {
+      state.discoveryRunJob = null;
+      state.discoverySourceActivity = null;
+      const run = await loadRun(this.ctx.storage);
+      const cleared = clearActive(run);
+      if (cleared !== run) await saveRun(this.ctx.storage, run, cleared);
+      await this.dispatchRun(state);
+    }
     let released = 0;
     for (const lane of AUTOPOST_LANES) {
       const slot = state.autopostLanes?.[lane];
@@ -1254,14 +1271,14 @@ export class OwnerChannel {
       const picked = nextCandidateTask(run, now);
       if (picked.state !== run) { await saveRun(this.ctx.storage, run, picked.state); run = picked.state; }
       if (picked.task) {
-        state.discoveryRunJob = { kind: 'candidate', candidateId: picked.task.candidateId, runId: run.runId };
+        state.discoveryRunJob = { kind: 'candidate', candidateId: picked.task.candidateId, runId: run.runId, dispatchedAt: now };
         state.discoverySourceActivity = null;
         this.broadcast('runner', { type: 'run_task', process: 'discovery_run', task: picked.task });
         return;
       }
     }
     if (needsSourceStep(run, now)) {
-      state.discoveryRunJob = { kind: 'source', runId: run.runId, cursor: run.telegramCursor };
+      state.discoveryRunJob = { kind: 'source', runId: run.runId, cursor: run.telegramCursor, dispatchedAt: now };
       this.broadcast('runner', { type: 'run_source', process: 'discovery_run', runId: run.runId, cursor: run.telegramCursor, feedback: await loadSourceFeedback(this.ctx.storage) });
       return;
     }

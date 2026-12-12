@@ -1996,7 +1996,9 @@ function connectLiveChannel(){
     if(browserFlagsTimer)clearInterval(browserFlagsTimer);
     browserFlagsTimer=setInterval(()=>{if(!runnerIdle())reportBrowserFlags();},BROWSER_FLAGS_CHECK_MS);
     // Які задачі автопосту в цього runner справді в роботі: DO повертає в чергу видані раніше й невідомі нам (пішли в мертвий сокет).
-    ws.send(JSON.stringify({type:'runner_state',active:[...autopostActive,...incomingTaskQueue.filter((item)=>item.taskProcess==='autopost').map((item)=>String(item.task?.jobId||'')),...viberTaskQueue.map((item)=>String(item.task?.jobId||'')),...autopostResults.keys()]}));
+    ws.send(JSON.stringify({type:'runner_state',active:[...autopostActive,...incomingTaskQueue.filter((item)=>item.taskProcess==='autopost').map((item)=>String(item.task?.jobId||'')),...viberTaskQueue.map((item)=>String(item.task?.jobId||'')),...autopostResults.keys()],
+      // Чи є в цього процесу крок автопошуку (у роботі чи в черзі): новий процес після перезапуску — ні, і DO видає крок знову.
+      discovery:(processingTask&&String(lastPumpedProcess).startsWith('discovery_run'))||incomingTaskQueue.some((item)=>String(item.taskProcess).startsWith('discovery_run'))}));
     keepalive=setInterval(()=>{
       // A ping still unanswered a whole interval later means a half-open socket (sleep, network
       // switch) that would otherwise look connected forever while no task can arrive.
