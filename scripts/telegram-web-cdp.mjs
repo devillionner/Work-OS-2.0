@@ -24,7 +24,10 @@ const MAX_IN_CHAT_RESULTS = 30;
 // the flood limit belongs to the ACCOUNT, not to the tab. Every request-shaped action therefore books a slot
 // in one pacer shared by all tabs, so four tabs raise throughput ~2.5x instead of quadrupling the request
 // rate Telegram sees.
-export const TELEGRAM_PARALLEL_TABS = 4;
+// Одна вкладка. Telegram Web A ділить стан між вкладками (sharedState worker): 2026-12-12 runner відкрив ще три вкладки
+// для паралельного перегляду — нові вкладки не знаходили групи, а Telegram показав «Many logins. So conflict» і стер вхід
+// у браузері runner. Кілька вкладок одного акаунта не використовуються.
+export const TELEGRAM_PARALLEL_TABS = 1;
 export const TELEGRAM_MIN_ACTION_GAP_MS = 2_500;
 
 const groupStatusPattern = /(?:\bmembers?\b|учасник|участник|member)/iu;
@@ -99,8 +102,9 @@ function sleep(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
 export class TelegramStopped extends Error {
   constructor() { super('telegram_stopped'); this.name = 'TelegramStopped'; }
 }
-// Human-like pause between Telegram actions so the account is not rate limited.
-export function telegramActionPauseMs(random = Math.random) { return 4_000 + Math.floor(random() * 4_000); }
+// Human-like pause between Telegram actions so the account is not rate limited. 2–4 с (було 4–8 с, 2026-12-12: на групу
+// припадало 4–5 пауз, тобто 25–30 с чистого очікування); частоту запитів і далі тримає спільний обмежувач (TELEGRAM_MIN_ACTION_GAP_MS).
+export function telegramActionPauseMs(random = Math.random) { return 2_000 + Math.floor(random() * 2_000); }
 
 // Account-wide pacer shared by every parallel tab: a caller books the next free moment and is told how long
 // to wait for it. Pure arithmetic, so it needs no lock and a test can drive it without real timers.
@@ -468,14 +472,9 @@ export async function scanTelegramGroupForInvites(session, { username, title = '
   // Telegram's global search matches a bare word against chat TITLES; only «@handle» resolves the username
   // itself. Searching the bare handle is why every joined-group step came back not_found (167 of 177 in the
   // operator's log, 2026-10-07) — the title is tried too, since a chat already in the list matches by name.
-  // Пошук за назвою й голим username більше не допомагає: група, де акаунт уже є, приходить без @імені й не зіставляється.
-  if (!opened) {
-    await session.pause();
-    const typed = await session.typeGlobalSearch(`@${username}`);
-    if (typed.flood) return { kind: 'blocked', reason: 'telegram_flood_wait' };
-    if (typed.unavailable) return { kind: 'blocked', reason: 'telegram_search_unavailable' };
-    opened = await session.openSearchResult(username);
-  }
+  // Групи немає в поточних результатах (вступлена, або друга-третя група кроку після перегляду першої) — одразу глибоке
+  // посилання. Пошук «@ім'я» перед ним для вступлених груп завжди марний (Telegram ховає їхні імена), а для решти лише
+  // повторював той самий запит: пауза й 5–10 с на групу (2026-12-12).
   if (!opened) {
     await session.pause();
     opened = await session.openByUsername(username);
@@ -484,13 +483,13 @@ export async function scanTelegramGroupForInvites(session, { username, title = '
   if (!opened) return { kind: 'result', status: 'not_found', username, title, invites: [] };
   if (classifyTelegramSearchStatus(opened.status) !== 'group') return { kind: 'result', status: 'not_group', username, title: opened.title, invites: [] };
   const chat = await session.readOpenChat();
-  if (!chat.composer && joinRequestPattern.test(chat.footer)) {
-    return { kind: 'result', status: 'join_request', username, title: chat.title || opened.title, invites: [] };
-  }
+  // «Apply to join group» обмежує лише писання: історію такої групи часто видно й без вступу (2026-12-12: «Українці в Чехії»,
+  // «Студенческий чат Прага» — 20–25 повідомлень). Шукаємо як завжди; join_request — лише коли пошук у чаті недоступний.
+  const joinRequest = !chat.composer && joinRequestPattern.test(chat.footer);
   await session.pause();
   const search = await session.searchInOpenChat('chat.whatsapp.com');
   if (search.flood) return { kind: 'blocked', reason: 'telegram_flood_wait' };
-  if (!search.opened) return { kind: 'result', status: 'search_unavailable', username, title: chat.title || opened.title, invites: [] };
+  if (!search.opened) return { kind: 'result', status: joinRequest ? 'join_request' : 'search_unavailable', username, title: chat.title || opened.title, invites: [] };
   const results = (await session.readInChatResults()) || [];
   const snippets = new Map();
   const truncated = [];
