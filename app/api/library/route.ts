@@ -160,8 +160,9 @@ export async function POST(request: Request): Promise<Response> {
   const ruText = cleanLibraryBody(body.ruText, 20000);
   const notes = cleanLibraryBody(body.notes, 4000);
   if (!title) return Response.json({ error: 'Вкажіть назву матеріалу.' }, { status: 400 });
-  if (kind === 'advertisement' && (!ukText.trim() || !ruText.trim()))
-    return Response.json({ error: 'Для оголошення заповніть українську та російську версії.' }, { status: 400 });
+  // Російська версія оголошення необов'язкова (рішення власника: російські варіанти прибрати); українська — обов'язкова.
+  if (kind === 'advertisement' && !ukText.trim())
+    return Response.json({ error: 'Для оголошення заповніть українську версію.' }, { status: 400 });
   if (kind !== 'advertisement' && !ukText.trim() && !ruText.trim())
     return Response.json({ error: 'Вкажіть хоча б одну мовну версію.' }, { status: 400 });
   const tags = cleanLibraryTags(body.tags);
