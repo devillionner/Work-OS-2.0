@@ -14,6 +14,7 @@ import type { CustomReminder } from '@/lib/leads/domain/custom-reminders';
 import { businessDate, lessonEpoch } from '@/lib/leads/domain/time';
 import { displayTime } from './client';
 import { Confirmation, EditDialog, Field, SaveForm, datetimeValue, epochValue, textValue } from './form';
+import { humanError } from '@/components/ui/human-error';
 
 type When = '2h' | 'tomorrow' | 'custom';
 const WHEN: ReadonlyArray<readonly [When, string]> = [['2h', 'Через 2 год'], ['tomorrow', 'Завтра о 10:00'], ['custom', 'Свій час']];
@@ -80,7 +81,7 @@ export function CustomReminders({ detail, reload }: { detail: LeadDetail; reload
     refreshSnapshot();
     reload();
   };
-  const run = (body: Record<string, unknown>) => { void apply(body).catch((reason: unknown) => toast.push({ message: reason instanceof Error ? reason.message : 'Не вдалося зберегти нагадування.', tone: 'hot' })); };
+  const run = (body: Record<string, unknown>) => { void apply(body).catch((reason: unknown) => toast.push({ message: humanError(reason, 'Не вдалося зберегти нагадування.'), tone: 'hot' })); };
 
   return (
     <section className="flex flex-col gap-3" aria-label="Свої нагадування">

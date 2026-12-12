@@ -11,6 +11,7 @@ import { useToast } from '@/components/ui/toast';
 import { AUDIENCE_NAMES, savePoolList } from '@/components/views/platforms/pool-types';
 import { POOL_DIRECTIONS, parsePoolList, poolAdText, poolSnippet, type ParsedPoolAd, type PoolAudience, type PoolLanguage, type PoolRejected } from '@/lib/telegram-pool/parse';
 import { businessDate } from '@/lib/business-time';
+import { humanError } from '@/components/ui/human-error';
 
 type Edit = Partial<Pick<ParsedPoolAd, 'direction' | 'audience' | 'language' | 'until'>>;
 const REJECT_LABEL: Record<PoolRejected['kind'], string> = {
@@ -114,7 +115,7 @@ export function PoolPanel({ open, onOpenChange, total, onSaved }: { open: boolea
         ? `Пул замінено: ${result.saved} текстів${result.kept ? `, з них ${result.kept} уже були` : ''}${result.archived ? `, ${result.archived} старих в архіві` : ''}.`
         : `Додано до пулу ${result.saved}${result.skipped ? `, ${result.skipped} уже були або схожі` : ''}. У пулі тепер ${result.pool.summary.total}.` });
       reset(); onOpenChange(false);
-    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Не вдалося зберегти пул.'); }
+    } catch (reason) { setError(humanError(reason, 'Не вдалося зберегти пул.')); }
     finally { setBusy(false); setConfirm(false); }
   };
 
