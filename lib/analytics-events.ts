@@ -45,9 +45,9 @@ export async function readAnalyticsMetricEvents(db:D1Database,input:{userId:stri
       id:string;event_type:string;platform:string|null;event_date:string;occurred_at:number;
       chat_name:string|null;lead_name:string|null;lesson_subject:string|null;
     }>();
-  const count=await db.prepare(`SELECT COUNT(*) AS count FROM activity_events
-    WHERE user_id=?1 AND event_date>=?2 AND event_date<=?3 AND cancelled_at IS NULL
-      AND event_type IN (${placeholders})`).bind(input.userId,input.from,input.to,...config.eventTypes).first<{count:number}>();
+  // Загальна кількість — з денних лічильників (тригери міграції 0041, active_count = нескасовані), а не обходом усіх подій періоду.
+  const count=await db.prepare(`SELECT COALESCE(SUM(active_count),0) AS count FROM activity_daily_counts
+    WHERE user_id=?1 AND event_date>=?2 AND event_date<=?3 AND event_type IN (${placeholders})`).bind(input.userId,input.from,input.to,...config.eventTypes).first<{count:number}>();
   return {
     total:Number(count?.count||0),
     events:result.results.map(row=>({

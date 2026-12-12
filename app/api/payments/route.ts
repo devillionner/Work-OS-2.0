@@ -96,9 +96,10 @@ function countStatement(
 ) {
   const placeholders = eventTypes.map((_, index) => `?${index + 4}`).join(',');
   return db.prepare(
-    `SELECT COUNT(*) AS count FROM activity_events
-     WHERE user_id=?1 AND event_date>=?2 AND event_date<=?3
-       AND cancelled_at IS NULL AND event_type IN (${placeholders})`,
+    // Денні лічильники (тригери міграції 0041, active_count = нескасовані події) замість обходу всіх подій періоду:
+    // читається по рядку на день, тип і платформу, а не кожна подія (≈ 1 200 рядків на запит, d1-insights 2026-12-12).
+    `SELECT COALESCE(SUM(active_count),0) AS count FROM activity_daily_counts
+     WHERE user_id=?1 AND event_date>=?2 AND event_date<=?3 AND event_type IN (${placeholders})`,
   ).bind(userId, range.from, range.to, ...eventTypes);
 }
 
