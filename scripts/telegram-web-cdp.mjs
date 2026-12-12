@@ -248,7 +248,7 @@ export class TelegramWebSession {
     return isTelegramFloodText(text);
   }
 
-  async typeGlobalSearch(query) {
+  async typeGlobalSearch(query, { expand = true } = {}) {
     // Only the degraded single-tab fallback needs the foreground; an emulated-focus tab searches in place.
     // Opening a forum group replaces the global search with its topic list; close that panel first.
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -280,6 +280,8 @@ export class TelegramWebSession {
     if (!typed) return { flood: false, unavailable: true };
     const result = await this.waitForSearchResults();
     if (result.flood) return result;
+    // Пошук «@ім'я» шукає одну групу: «Show More» і друге очікування для нього зайві (≈ 3 с на групу).
+    if (!expand) return { ...result, expanded: false };
     // Maximum coverage (operator decision 2026-10-05): the quick combined panel truncates each
     // category to a handful of rows behind a "Show More"/"Показати більше" link. Best-effort: a
     // missing/renamed link just means click() no-ops and we keep whatever the quick panel already
@@ -472,11 +474,17 @@ export async function scanTelegramGroupForInvites(session, { username, title = '
   // Telegram's global search matches a bare word against chat TITLES; only «@handle» resolves the username
   // itself. Searching the bare handle is why every joined-group step came back not_found (167 of 177 in the
   // operator's log, 2026-10-07) — the title is tried too, since a chat already in the list matches by name.
-  // Групи немає в поточних результатах (вступлена, або друга-третя група кроку після перегляду першої) — одразу глибоке
-  // посилання. Пошук «@ім'я» перед ним для вступлених груп завжди марний (Telegram ховає їхні імена), а для решти лише
-  // повторював той самий запит: пауза й 5–10 с на групу (2026-12-12).
-  // Пауза перед групою вже була в runner (scanWithSession); друга поспіль лише додавала 2–4 с на групу. Інтервал між
-  // запитами до Telegram і далі тримає обмежувач (paced).
+  // Спершу пошук «@ім'я» (contacts.search), і лише потім глибоке посилання (resolveUsername). 3.24.88 пропускав пошук, і за ніч
+  // runner відкрив посиланнями сотні груп: Telegram перестав їх відкривати (13.12 ~01:00, «not_found» на кожній, 13 с очікування),
+  // а пошук «@ім'я» далі знаходив ті самі групи за 8–10 с. Для вступлених груп пошук марний (Telegram ховає їхні @імена) — там
+  // посилання; інтервал між запитами тримає обмежувач (paced).
+  if (!opened) {
+    await session.paced();
+    const typed = await session.typeGlobalSearch(`@${username}`, { expand: false });
+    if (typed.flood) return { kind: 'blocked', reason: 'telegram_flood_wait' };
+    if (typed.unavailable) return { kind: 'blocked', reason: 'telegram_search_unavailable' };
+    opened = await session.openSearchResult(username);
+  }
   if (!opened) {
     await session.paced();
     opened = await session.openByUsername(username);
