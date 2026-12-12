@@ -275,7 +275,9 @@ export class TelegramWebSession {
       if (await this.floodVisible()) return { flood: true };
       const count = await this.evaluate(`document.querySelectorAll('.LeftSearch .ListItem.search-result').length`);
       if (count !== previous) { previous = count; stableSince = Date.now(); }
-      else if (Date.now() - stableSince >= 1_500 && Date.now() - startedAt >= 2_500) break;
+      // Порожній список ще не відповідь: глобальний пошук приходить із сервера, і перший запит після підключення вкладки
+      // буває повільним (2026-12-12: «Українці Німеччина» — 0 рядків у runner, 26 рядків за 5 с вручну). Чекаємо до RESULT_WAIT_MS.
+      else if (count > 0 && Date.now() - stableSince >= 1_500 && Date.now() - startedAt >= 2_500) break;
     }
     return { flood: false };
   }
@@ -300,6 +302,33 @@ export class TelegramWebSession {
     if (!clicked) return null;
     await this.wait(2_500);
     return match;
+  }
+
+  // Групу, в якій акаунт уже є, глобальний пошук показує в «Chats and Contacts» без @імені (живий розбір 2026-12-12),
+  // тож openSearchResult її не знаходить. Відкриваємо глибоким посиланням, як автопост: повне перезавантаження вкладки
+  // (лише читання, без вступу; емуляція фокуса й розміру вікна лишаються на цьому CDP-сеансі).
+  async openByUsername(username) {
+    await this.paced();
+    await this.client.send('Page.navigate', { url: 'about:blank' });
+    await this.wait(300);
+    await this.client.send('Page.navigate', { url: `https://web.telegram.org/a/#?tgaddr=${encodeURIComponent(`tg://resolve?domain=${username}`)}` });
+    const startedAt = Date.now();
+    while (Date.now() - startedAt < 25_000) {
+      await this.wait(700);
+      let state = null;
+      try {
+        state = await this.evaluate(`(()=>{const h=document.querySelector('#MiddleColumn .MiddleHeader');
+          return {url:location.href,ready:Boolean(document.getElementById('telegram-search-input')),
+            title:(h?.querySelector('.fullName, h3')?.innerText||'').trim().slice(0,180),
+            status:(h?.querySelector('.status, .group-status')?.innerText||'').trim().slice(0,80)};})()`);
+      } catch { continue; }
+      if (!state || /tgaddr/.test(state.url)) continue;
+      // Шапка з'являється раніше за її кнопки (пошук у чаті): коротка пауза, як після кліку в результатах пошуку.
+      if (state.title && state.status) { await this.wait(2_500); return { username, title: state.title, status: state.status }; }
+      // Посилання оброблено, а чат не відкрився (адреса без номера чату): такого username немає.
+      if (state.ready && !/#-?[1-9]d*/.test(state.url) && Date.now() - startedAt > 10_000) return null;
+    }
+    return null;
   }
 
   readOpenChat() {
@@ -403,13 +432,18 @@ export async function scanTelegramGroupForInvites(session, { username, title = '
   // Telegram's global search matches a bare word against chat TITLES; only «@handle» resolves the username
   // itself. Searching the bare handle is why every joined-group step came back not_found (167 of 177 in the
   // operator's log, 2026-10-07) — the title is tried too, since a chat already in the list matches by name.
-  for (const query of opened ? [] : [`@${username}`, username, title].filter(Boolean)) {
+  // Пошук за назвою й голим username більше не допомагає: група, де акаунт уже є, приходить без @імені й не зіставляється.
+  if (!opened) {
     await session.pause();
-    const typed = await session.typeGlobalSearch(query);
+    const typed = await session.typeGlobalSearch(`@${username}`);
     if (typed.flood) return { kind: 'blocked', reason: 'telegram_flood_wait' };
     if (typed.unavailable) return { kind: 'blocked', reason: 'telegram_search_unavailable' };
     opened = await session.openSearchResult(username);
-    if (opened) break;
+  }
+  if (!opened) {
+    await session.pause();
+    opened = await session.openByUsername(username);
+    if (opened && await session.floodVisible()) return { kind: 'blocked', reason: 'telegram_flood_wait' };
   }
   if (!opened) return { kind: 'result', status: 'not_found', username, title, invites: [] };
   if (classifyTelegramSearchStatus(opened.status) !== 'group') return { kind: 'result', status: 'not_group', username, title: opened.title, invites: [] };

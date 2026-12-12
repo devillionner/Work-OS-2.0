@@ -1,8 +1,9 @@
-export const APP_VERSION = '3.24.81';
+export const APP_VERSION = '3.24.82';
 export const APP_RELEASE_DATE = '2026-12-12';
 
 // User-facing copy only. Keep each note short and plain; technical details belong in docs and commits.
 export const APP_CHANGES = [
+  '«Знайти чати» знову читає Telegram-групи, де ти вже є: раніше Telegram ховав їхні @імена в пошуку, і всі такі групи пропускались.',
   'В оголошенні Бібліотеки є «Дублювати як варіант»: копія з тими самими напрямами, платформами й фото, щоб різні чати отримували різні тексти чи фото.',
   'В «Історії» оголошення видно, скільки разів воно вийшло за 30 днів і в скількох чатах.',
   'Прибрано тимчасовий вхід для аудиту staging: увійти можна лише через Google.',
