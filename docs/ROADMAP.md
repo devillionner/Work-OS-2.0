@@ -101,7 +101,7 @@
 - **«Доступно сьогодні» читає всю чергу «Готові»** (`lib/chats/daily-links.ts#availableTodayStatement`, `eligibleTelegramChats`): сотні рядків на виклик. Потрібна модель «доступно сьогодні», як `chat_queue_counts`. Лише з оцінкою D1 до й після. Вимір і пропозиція: `docs/proposals/d1-available-today.md`, PR агента. Реальні виклики за `d1-insights` 2026-12-12: запит розкладу (`telegram_forum`) 8 × 266 ≈ 2 тис., «Доступно сьогодні» — кілька тисяч на день; для порівняння, історія чату давала 95 тис. (виправлено в 3.24.66). Висновок Claude Code: вигода варіанта A мала, **не терміново**; робити, лише коли «Готові» Telegram виростуть до сотень або власник захоче.
 - **Лізові колонки** `chat_discovery_candidates.executor_lease_*`, `whatsapp_autopost_jobs.executor_device_id/lease_expires_at` не пишуться новим кодом. Видалення — окрема міграція за рішенням власника.
 - ~~**Бандл DO** містить `lib/chat-discovery/seeds.ts`~~ — неактуально (2026-12-12): Durable Object живе в тому самому Worker, що й сайт (`wrangler.jsonc` `main`), а сайт сам імпортує `seeds.ts` через `public-web.ts`, тож винесення з шляху DO бандл не зменшить.
-- **Linux-гілка runner** (Waydroid, GTK-трей, `install-runner.sh`): власник на Windows. Лишити чи прибрати — **рішення власника**.
+- **Linux-гілка runner** (Waydroid, GTK-трей, `install-runner.sh`): власник на Windows. Лишити чи прибрати — **рішення власника**. Пропозиція: `docs/proposals/linux-runner.md`, PR агента (раджу прибрати лише Viber в Android).
 
 ## Зроблено
 - 2026-12-11 — документи: правила лишились у `CLAUDE.md`, журнал рішень переїхав у `docs/DECISIONS.md`, застарілі документи 2.0 видалено, README і RUNNER-SETUP оновлено, цей роадмап.
