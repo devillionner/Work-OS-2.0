@@ -232,7 +232,7 @@ export async function POST(request: Request): Promise<Response> {
   if (chat.platform === 'telegram' && !accountId && !['restore','archive','failed','profile','confirm_leave','undo_leave','permanent_delete','return_to_join'].includes(action)) return Response.json({error:'Оберіть активний Telegram-акаунт.'},{status:409});
   if (action === 'profile') {
     if (!body.profile || typeof body.profile !== 'object' || Array.isArray(body.profile)) return Response.json({error:'Некоректний профіль.'},{status:400});
-    const result = await saveChatProfile(env.DB, { userId:user.id, chatId:id, stateToken:chat.state_token, now, profile:body.profile });
+    const result = await saveChatProfile(env.DB, { userId:user.id, chatId:id, stateToken:chat.state_token, now, profile:body.profile, link:(body as { link?: unknown }).link });
     return Response.json(result, { status: result.ok ? 200 : 409 });
   }
   if (action === 'published') {

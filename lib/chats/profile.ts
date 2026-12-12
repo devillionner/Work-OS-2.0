@@ -1,6 +1,7 @@
 import { chatStateTokenSql } from './state.ts';
 import { businessDate, shiftBusinessDate } from '../business-time.ts';
 import { canonicalDirections } from '../directions.ts';
+import { normalizeGroupLink } from './bulk-input.ts';
 
 export const PROFILE_CADENCES = ['any', 'daily', 'several_week', 'weekly', 'monthly', 'custom'] as const;
 export type ProfileCadence = (typeof PROFILE_CADENCES)[number];
@@ -107,19 +108,49 @@ export function validateChatProfile(input: ChatProfileInput): ChatProfile {
   return { name, language: language as 'uk' | 'ru' | null, cadence: input.cadence as ProfileCadence, weekdays, customIntervalDays, nextAllowedOn, directions, note, reviewStatus, directionsStrict, pinnedAds, noPhoto, noPhotoAuto: false };
 }
 
+/**
+ * Нове посилання чату з профілю (адміни перенесли username на інший чат чи канал). Порожнє чи те саме — null (без змін).
+ * Посилання іншої платформи чи вже зайняте іншим чатом власника — помилка: дублікати об'єднуються злиттям, а не тут.
+ */
+async function resolveLinkChange(db: D1Database, input: { userId: string; chatId: string; link?: unknown }): Promise<{ link: string; private: boolean; from: string } | null> {
+  const raw = typeof input.link === 'string' ? input.link.trim() : '';
+  if (!raw) return null;
+  const current = await db.prepare('SELECT platform,link,normalized_link FROM chats WHERE id=?1 AND user_id=?2')
+    .bind(input.chatId, input.userId).first<{ platform: string; link: string; normalized_link: string }>();
+  if (!current) throw new ChatProfileError('Чат не знайдено. Оновіть список.');
+  const parsed = normalizeGroupLink(raw);
+  if (!parsed || parsed.platform !== current.platform) throw new ChatProfileError('Посилання некоректне або веде на іншу платформу.');
+  if (parsed.link === current.normalized_link || parsed.link === current.link) return null;
+  // Пошук за унікальним ключем (user_id, platform, normalized_link), без обходу чатів власника.
+  const taken = await db.prepare('SELECT id FROM chats INDEXED BY sqlite_autoindex_chats_2 WHERE user_id=?1 AND platform=?2 AND normalized_link=?3 LIMIT 1')
+    .bind(input.userId, current.platform, parsed.link).first<{ id: string }>();
+  if (taken) throw new ChatProfileError('Чат із цим посиланням уже є в Work OS: об’єднай дублікати замість зміни посилання.');
+  return { link: parsed.link, private: parsed.private, from: current.link };
+}
+
 export async function saveChatProfile(db: D1Database, input: {
-  userId: string; chatId: string; stateToken: string; now: number; profile: ChatProfileInput;
+  userId: string; chatId: string; stateToken: string; now: number; profile: ChatProfileInput; link?: unknown;
 }): Promise<{ ok: boolean; profile?: ChatProfile; error?: string }> {
   let profile: ChatProfile;
-  try { profile = validateChatProfile(input.profile); } catch (error) {
+  let linkChange: Awaited<ReturnType<typeof resolveLinkChange>>;
+  try { profile = validateChatProfile(input.profile); linkChange = await resolveLinkChange(db, input); } catch (error) {
     if (error instanceof ChatProfileError) return { ok: false, error: error.message };
     throw error;
   }
   const eventId = crypto.randomUUID();
   const sourceKey = `chat-profile:${input.chatId}:${eventId}`;
-  const results = await db.batch([
-    db.prepare(`UPDATE chats SET name=?1,updated_at=?2 WHERE id=?3 AND user_id=?4 AND ${chatStateTokenSql('chats')}=?5`)
-      .bind(profile.name, input.now, input.chatId, input.userId, input.stateToken),
+  // Нове посилання — це, по суті, інший чат у Telegram: відомості про форум, гілки й обмеження старого скидаються (наступний автопост прочитає їх заново).
+  const chatUpdate = linkChange
+    ? db.prepare(`UPDATE chats SET name=?1,updated_at=?2,link=?6,normalized_link=?6,is_private=?7,telegram_forum=NULL,telegram_thread_id=NULL,telegram_thread_title=NULL,
+        telegram_topics_json=NULL,telegram_topics_at=NULL,telegram_threads_json=NULL,telegram_restricted_at=NULL
+        WHERE id=?3 AND user_id=?4 AND ${chatStateTokenSql('chats')}=?5`)
+      .bind(profile.name, input.now, input.chatId, input.userId, input.stateToken, linkChange.link, linkChange.private ? 1 : 0)
+    : db.prepare(`UPDATE chats SET name=?1,updated_at=?2 WHERE id=?3 AND user_id=?4 AND ${chatStateTokenSql('chats')}=?5`)
+      .bind(profile.name, input.now, input.chatId, input.userId, input.stateToken);
+  let results: D1Result[];
+  try {
+    results = await db.batch([
+    chatUpdate,
     // `no_photo_auto` лишається, поки «без фото» увімкнене: позначка «виявлено автоматично» зникає, коли власник вимикає правило.
     db.prepare(`INSERT INTO chat_profiles(chat_id,language,cadence,weekdays_json,custom_interval_days,next_allowed_on,directions_json,note,review_status,source,updated_at,directions_strict,pinned_ads_json,no_photo,no_photo_auto)
       SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,'manual',?10,?11,?12,?13,0 WHERE changes()=1
@@ -132,8 +163,13 @@ export async function saveChatProfile(db: D1Database, input: {
     db.prepare(`INSERT INTO activity_events(id,user_id,event_type,platform,chat_id,occurred_at,event_date,metadata_json,source_key)
       SELECT ?1,c.user_id,'chat_profile_changed',c.platform,c.id,?2,?3,?4,?5 FROM chats c
       WHERE c.id=?6 AND c.user_id=?7 AND changes()=1`)
-      .bind(eventId, input.now, businessDate(input.now), JSON.stringify({ profile }), sourceKey, input.chatId, input.userId),
+      .bind(eventId, input.now, businessDate(input.now), JSON.stringify(linkChange ? { profile, link: { from: linkChange.from, to: linkChange.link } } : { profile }), sourceKey, input.chatId, input.userId),
   ]);
+  } catch (error) {
+    // Між перевіркою й записом інший чат міг зайняти це посилання (унікальний ключ).
+    if (linkChange && /UNIQUE/i.test(String(error))) return { ok: false, error: 'Чат із цим посиланням уже є в Work OS: об’єднай дублікати замість зміни посилання.' };
+    throw error;
+  }
   if (!results[0].meta.changes) return { ok: false, error: 'Чат уже змінено. Оновіть список.' };
   return { ok: true, profile };
 }

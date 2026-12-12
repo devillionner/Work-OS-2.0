@@ -36,6 +36,7 @@ export function ProfilePanel({ open, chat, onClose, onSaved, onOpenChat }: { ope
 
 function ProfileForm({ footerEl, chat, onClose, onSaved, onOpenChat }: { footerEl: HTMLElement | null; chat: ChatWithProfile; onClose: () => void; onSaved: (chatId: string, profile: ChatProfile) => void; onOpenChat?: () => void }) {
   const [name, setName] = useState(chat.name);
+  const [link, setLink] = useState(chat.link || '');
   const [language, setLanguage] = useState<'uk' | 'ru' | ''>(chat.profile.language || '');
   const [cadence, setCadence] = useState<ProfileCadence>(chat.profile.cadence || 'any');
   const [weekdays, setWeekdays] = useState<number[]>(chat.profile.weekdays || []);
@@ -62,6 +63,7 @@ function ProfileForm({ footerEl, chat, onClose, onSaved, onOpenChat }: { footerE
           method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: controller.signal,
           body: JSON.stringify({
             id: chat.id, action: 'profile', stateToken: chat.stateToken,
+            ...(link.trim() && link.trim() !== (chat.link || '') ? { link: link.trim() } : {}),
             profile: { name, language: language || null, cadence, weekdays, customIntervalDays: cadence === 'custom' ? Number(customIntervalDays) : null, nextAllowedOn: nextAllowedOn || null, directions, note, reviewStatus, directionsStrict: strict && directions.length > 0, pinnedAds: pinned, noPhoto },
           }),
         });
@@ -92,6 +94,10 @@ function ProfileForm({ footerEl, chat, onClose, onSaved, onOpenChat }: { footerE
       </div>
       {error ? <p role="alert" className="m-0 text-sm text-hot">{error}</p> : null}
       <Field label="Назва чату" htmlFor="chat-profile-name"><Input id="chat-profile-name" value={name} maxLength={180} disabled={busy} placeholder="Актуальна назва чату" onChange={(event) => setName(event.target.value)} /></Field>
+      <Field label="Посилання" htmlFor="chat-profile-link">
+        <Input id="chat-profile-link" value={link} maxLength={300} disabled={busy} inputMode="url" placeholder="https://t.me/…" onChange={(event) => setLink(event.target.value)} />
+        <span className="mt-1 block text-xs text-ink-2">Міняй, лише коли адміни перенесли адресу: історія чату лишається, а форум і гілки автопост прочитає заново.</span>
+      </Field>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <Field label="Мова публікації" htmlFor="chat-profile-language">
           <Select id="chat-profile-language" value={language} disabled={busy} onChange={(event) => setLanguage(event.target.value as 'uk' | 'ru' | '')}>
