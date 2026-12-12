@@ -98,7 +98,7 @@
 
 ## P2 — технічний борг
 
-- **«Доступно сьогодні» читає всю чергу «Готові»** (`lib/chats/daily-links.ts#availableTodayStatement`, `eligibleTelegramChats`): сотні рядків на виклик. Потрібна модель «доступно сьогодні», як `chat_queue_counts`. Лише з оцінкою D1 до й після.
+- **«Доступно сьогодні» читає всю чергу «Готові»** (`lib/chats/daily-links.ts#availableTodayStatement`, `eligibleTelegramChats`): сотні рядків на виклик. Потрібна модель «доступно сьогодні», як `chat_queue_counts`. Лише з оцінкою D1 до й після. Вимір і пропозиція: `docs/proposals/d1-available-today.md`, PR агента.
 - **Лізові колонки** `chat_discovery_candidates.executor_lease_*`, `whatsapp_autopost_jobs.executor_device_id/lease_expires_at` не пишуться новим кодом. Видалення — окрема міграція за рішенням власника.
 - ~~**Бандл DO** містить `lib/chat-discovery/seeds.ts`~~ — неактуально (2026-12-12): Durable Object живе в тому самому Worker, що й сайт (`wrangler.jsonc` `main`), а сайт сам імпортує `seeds.ts` через `public-web.ts`, тож винесення з шляху DO бандл не зменшить.
 - **Linux-гілка runner** (Waydroid, GTK-трей, `install-runner.sh`): власник на Windows. Лишити чи прибрати — **рішення власника**.
