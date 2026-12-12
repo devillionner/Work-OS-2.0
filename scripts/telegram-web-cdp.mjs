@@ -286,9 +286,9 @@ export class TelegramWebSession {
       if (await this.floodVisible()) return { flood: true };
       const count = await this.evaluate(`document.querySelectorAll('.LeftSearch .ListItem.search-result').length`);
       if (count !== previous) { previous = count; stableSince = Date.now(); }
-      // Порожній список ще не відповідь: глобальний пошук приходить із сервера, і перший запит після підключення вкладки
-      // буває повільним (2026-12-12: «Українці Німеччина» — 0 рядків у runner, 26 рядків за 5 с вручну). Чекаємо до RESULT_WAIT_MS.
-      else if (count > 0 && Date.now() - stableSince >= 1_500 && Date.now() - startedAt >= 2_500) break;
+      // Порожній список чекає довше (5 с): глобальні результати приходять із сервера (вручну — за 1,6 с). Не всі 9 с: порожніх
+      // пошуків більшість, і на повному плані це додало б години (3.24.85).
+      else if (Date.now() - stableSince >= 1_500 && Date.now() - startedAt >= (count > 0 ? 2_500 : 5_000)) break;
     }
     return { flood: false };
   }
@@ -346,7 +346,7 @@ export class TelegramWebSession {
         return { username, title: state.title, status: state.status };
       }
       // Посилання оброблено, а чат не відкрився (адреса без номера чату): такого username немає.
-      if (state.ready && !/#-?[1-9]d*/.test(state.url) && Date.now() - startedAt > 10_000) return null;
+      if (state.ready && !/#-?[1-9]\d*/.test(state.url) && Date.now() - startedAt > 10_000) return null;
     }
     return null;
   }
