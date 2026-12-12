@@ -442,6 +442,8 @@ async function openFresh(client, url) {
 
 async function waitForOpenChat(page, shouldAbort, deadlineAt, stallMs = 0) {
   let last = null;
+  let seenTitle = '';
+  let titleSince = 0;
   const startedWaiting = Date.now();
   while (Date.now() < deadlineAt) {
     if (shouldAbort()) return { aborted: true, state: last };
@@ -457,6 +459,12 @@ async function waitForOpenChat(page, shouldAbort, deadlineAt, stallMs = 0) {
     // Поки застосунок не обробив глибоке посилання (tgaddr), в адресі воно ще стоїть, а на екрані може бути чат із попереднього сеансу.
     if (/tgaddr/.test(state.url || '')) { await sleep(POLL_MS); continue; }
     if (state.title && (state.composer || state.footer || state.notices)) return { state };
+    // Чат відкрився (є назва), але внизу ні поля, ні відомого підвалу: так виглядає канал із «Join Channel», на який тепер веде
+    // посилання групи (живий розбір 2026-12-12, t.me/tbilisio). Назва 8 с незмінна — віддаємо стан, щоб звірка назви дала
+    // «Не той чат» з побаченою назвою, а не «чат не відкрився» на кожну спробу.
+    if (!state.title || /tgaddr/.test(state.url || '')) { seenTitle = ''; titleSince = 0; }
+    else if (state.title !== seenTitle) { seenTitle = state.title; titleSince = Date.now(); }
+    else if (Date.now() - titleSince >= 8_000) return { state };
     await sleep(POLL_MS);
   }
   return { state: last, timedOut: true };
