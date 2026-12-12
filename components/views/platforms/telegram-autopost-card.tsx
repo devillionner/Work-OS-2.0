@@ -111,7 +111,7 @@ function ThreadChoices({ choices, busy, running, onChoose, onScan, onSkip, onOpe
   choices: TelegramThreadChoice[];
   busy: boolean;
   running: boolean;
-  onChoose: (chatId: string, threadId: string | null, directions?: string[]) => Promise<string | null>;
+  onChoose: (chatId: string, threadIds: string[], directions?: string[]) => Promise<string | null>;
   onScan: (target?: string | string[]) => void;
   onSkip: (chatId: string) => void;
   onOpen: (link: string) => void;
@@ -166,7 +166,7 @@ export function TelegramAutopostCard({ accountId, accounts, onSelectAccount, run
   onStart: (limit: number | null, exclude: string[], perHour: number, texts: Record<string, string>) => void;
   onStop: () => void;
   onReset: () => void;
-  onChooseThread: (chatId: string, threadId: string | null, directions?: string[]) => Promise<string | null>;
+  onChooseThread: (chatId: string, threadIds: string[], directions?: string[]) => Promise<string | null>;
   onBind: (webUserId: string | null) => void;
 }) {
   const [perHour, setPerHour] = usePerHour('telegram');
