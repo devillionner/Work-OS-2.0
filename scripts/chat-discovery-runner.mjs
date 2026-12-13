@@ -77,6 +77,17 @@ const SEARCH_GROUPS_PER_STEP=24;
 // no groups — the run stops on its current step instead, and «Продовжити» resumes it later.
 const TELEGRAM_EMPTY_SEARCH_LIMIT=10;
 let telegramEmptySearchStreak=0;
+// Контрольний пошук: «Київ» у Telegram завжди повертає рядки (канали й групи), тож порожня відповідь тут — обмеження акаунта.
+async function probeTelegramSearch(session){
+  try{
+    await session.paced();
+    const typed=await session.typeGlobalSearch('Київ',{expand:false});
+    if(typed.flood)return 'flood';
+    if(typed.unavailable)return 'empty';
+    const rows=await session.readSearchResults();
+    return Array.isArray(rows)&&rows.length>0?'found':'empty';
+  }catch{return 'empty';}
+}
 const PAGE_RECOVERY_COOLDOWN_MS=15000;
 const WHATSAPP_LOADING_COOLDOWN_MS=10000;
 const WHATSAPP_LOADING_RELOAD_AFTER=3;
@@ -823,8 +834,17 @@ async function crawlTelegramGroupStep(step,local,onGroupSource=null,onProgress=n
       telegramEmptySearchStreak=rejected.rows>0?0:telegramEmptySearchStreak+1;
       if(telegramEmptySearchStreak>=TELEGRAM_EMPTY_SEARCH_LIMIT){
         telegramEmptySearchStreak=0;
-        outcome.blockedReason='telegram_search_throttled';
-        return outcome;
+        // Десять порожніх пошуків поспіль бувають і чесно: малі міста («Українці Забже», «Дечин чат») груп не мають.
+        // 13.12 о 03:20 саме така серія зупинила партію на 18 годин, хоча пошук працював. Тому спершу контрольний
+        // запит, що завжди щось знаходить; лише коли й він порожній — це справді обмеження акаунта.
+        const probe=await probeTelegramSearch(sessions[0]);
+        if(probe!=='empty'){
+          console.log(`Telegram: ${TELEGRAM_EMPTY_SEARCH_LIMIT} empty searches in a row, control search ${probe} — continuing.`);
+          if(probe==='flood'){outcome.blockedReason='telegram_flood_wait';return outcome;}
+        }else{
+          outcome.blockedReason='telegram_search_throttled';
+          return outcome;
+        }
       }
       groups=found.groups.filter(group=>!groupRecentlyScanned(scanned,group.username)).slice(0,SEARCH_GROUPS_PER_STEP);
     }else{

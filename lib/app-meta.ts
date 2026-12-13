@@ -1,8 +1,9 @@
-export const APP_VERSION = '3.24.93';
-export const APP_RELEASE_DATE = '2026-12-12';
+export const APP_VERSION = '3.24.94';
+export const APP_RELEASE_DATE = '2026-12-13';
 
 // User-facing copy only. Keep each note short and plain; technical details belong in docs and commits.
 export const APP_CHANGES = [
+  '«Знайти чати» не стає на паузу через серію малих міст без груп: перед паузою runner робить контрольний пошук і йде далі, якщо Telegram відповідає.',
   'У меню runner видно хід автопошуку: крок, скільки груп переглянуто, скільки кандидатів перевірено, скільки цільових і вступів.',
   'Автопошук не зависає після оновлення runner: перезапущений runner одразу отримує той самий крок і продовжує.',
   '«Знайти чати» знову відкриває знайдені групи: спершу пошуком за @іменем, посиланням — лише якщо пошук не знайшов.',
