@@ -325,6 +325,9 @@ $checkUpdateItem = Add-Item 'Перевірити оновлення' {
     $checkUpdateItem.Text = 'Перевіряю оновлення…'
 }
 $detailItem = Add-Item '' $null $false
+# Хід партії автопошуку: крок, переглянуті групи, кандидати, цільові, вступи (з runner-status.json, поле discovery).
+$discoveryItem = Add-Item '' { Start-Process "$WorkOsUrl/?go=platforms:whatsapp" } $true
+$discoveryItem.Visible = $false
 $awakeItem = Add-Item 'Не даю заснути: runner працює' $null $false
 $awakeItem.Visible = $false
 [void](Add-Item 'Перезапустити runner' { Restart-Runner $false 'з меню «Перезапустити runner»'; Update-Tray })
@@ -473,6 +476,7 @@ $script:Awake = $false
 $script:RunningVersion = ''
 $script:Update = $null
 $script:SiteCheckedAt = 0
+$script:Discovery = $null
 
 function Read-Status {
     $status = Read-Json $StatusFile
@@ -480,6 +484,7 @@ function Read-Status {
     $script:Awake = [bool]$status.awake
     $script:RunningVersion = if ($status.version) { [string]$status.version } else { '' }
     $script:Update = $status.update
+    $script:Discovery = $status.discovery
     $script:SiteCheckedAt = if ($status.siteCheckedAt) { [double]$status.siteCheckedAt } else { 0 }
     $script:Day = $status.day
     $script:Health = $status.health
@@ -514,6 +519,24 @@ function Update-Health {
         if ($script:Health) { try { $line = [string]$script:Health.$id } catch { } }
         if ($line -match '^(Пауза|Середовище|Перевіряю)') { $healthItems[$id].Text = ("{0}: {1}" -f $platformNames[$id], $line); $healthItems[$id].Visible = $true } else { $healthItems[$id].Visible = $false }
     }
+}
+
+function Update-Discovery {
+    $d = $script:Discovery
+    $show = $false
+    if ($d -and $d.runId -and (Test-RunnerRunning)) {
+        $ageMin = 0
+        try { $ageMin = ((Get-Date).ToUniversalTime() - [DateTimeOffset]::FromUnixTimeMilliseconds([long]$d.at).UtcDateTime).TotalMinutes } catch { }
+        # Партія на паузі чи давно без кроків — рядок ще годину показує, на чому зупинились, потім зникає.
+        if ($ageMin -lt 60) {
+            $head = if ($d.active) { 'Автопошук' } else { 'Автопошук на паузі' }
+            $step = if ([int]$d.total -gt 0) { "крок $([int]$d.step) з $([int]$d.total)" } else { 'починається' }
+            $text = "$head" + ': ' + "$step · груп $([int]$d.groups) · кандидатів $([int]$d.checked) · цільових $([int]$d.targets) · вступів $([int]$d.joined)"
+            $discoveryItem.Text = $text
+            $show = $true
+        }
+    }
+    $discoveryItem.Visible = $show
 }
 
 function Update-UpdateInfo {
@@ -610,6 +633,7 @@ function Update-Tray {
         $stateItem.Text = if ($shown) { "Work OS runner $shown · $title" } else { "Work OS runner: $title" }
         $detailItem.Text = if ($detail.Length -gt 90) { $detail.Substring(0, 90) } else { $detail }
         $detailItem.Visible = [bool]$detail
+        Update-Discovery
         $awakeItem.Visible = ($script:Awake -and (Test-RunnerRunning))
         Update-Health
         Update-BrowserItem $state

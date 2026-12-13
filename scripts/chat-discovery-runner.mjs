@@ -368,18 +368,30 @@ const statusFile=defaultStatusFile();
 let lastStatusKey='';
 // Read by the tray icon (scripts/work-os-runner-tray.py); written only when the state changes.
 const lastStatus={state:'starting',detail:''};
+// Хід партії автопошуку для трея (13.12: власник бачив лише поточний запит і не розумів, чи щось знаходиться). Лічильники — у файлі
+// поруч зі статусом, щоб перезапуск runner для оновлення посеред партії їх не обнуляв.
+const discoveryProgressFile=join(dirname(statusFile),'discovery-progress.json');
+let discoveryProgress=(()=>{try{return JSON.parse(readFileSync(discoveryProgressFile,'utf8'));}catch{return null;}})();
+function noteDiscoveryProgress(runId,change){
+  if(!runId)return;
+  const base=discoveryProgress&&discoveryProgress.runId===runId?discoveryProgress
+    :{runId,step:0,total:0,groups:0,sources:0,checked:0,targets:0,joined:0,active:true};
+  discoveryProgress={...base,...change(base),at:Date.now()};
+  try{writeFileSync(discoveryProgressFile,JSON.stringify(discoveryProgress));}catch{}
+  setStatus(lastStatus.state,lastStatus.detail);
+}
 function setStatus(state,detail){
   const awake=sleepInhibitor.active;
   const day=dayState.snapshot({active:!runnerIdle()});
   const healthLines=Object.fromEntries(['viber','telegram','whatsapp'].map((platform)=>[platform,health.publicState(platform).line]));
-  const key=`${state}|${detail}|${awake}|${JSON.stringify(day)}|${JSON.stringify(healthLines)}|${JSON.stringify(updateInfo)}|${siteCheckedAt}`;
+  const key=`${state}|${detail}|${awake}|${JSON.stringify(day)}|${JSON.stringify(healthLines)}|${JSON.stringify(updateInfo)}|${siteCheckedAt}|${JSON.stringify(discoveryProgress)}`;
   if(key===lastStatusKey)return;
   lastStatusKey=key;
   lastStatus.state=state;lastStatus.detail=detail;
   try{
     mkdirSync(dirname(statusFile),{recursive:true});
     // `awake`: runner тримає блокування сну (трей показує «Не даю заснути: іде автопост»).
-    writeFileSync(`${statusFile}.tmp`,JSON.stringify({state,detail,awake,day,health:healthLines,version:RUNNING_VERSION,update:updateInfo,siteCheckedAt,pid:process.pid,updatedAt:Date.now()}));
+    writeFileSync(`${statusFile}.tmp`,JSON.stringify({state,detail,awake,day,health:healthLines,version:RUNNING_VERSION,update:updateInfo,siteCheckedAt,discovery:discoveryProgress,pid:process.pid,updatedAt:Date.now()}));
     renameSync(`${statusFile}.tmp`,statusFile);
   }catch{}
 }
@@ -524,6 +536,8 @@ async function completeLocalPreflight(task,payload){
   clearTaskBlock(task);
   // Local source ranking for this runner; the DO keeps the durable source feedback from the same result.
   recordDiscoverySourceOutcome(task.sources,final.decision,final.reasonCodes,final.result);
+  if(task.runId)noteDiscoveryProgress(String(task.runId),(p)=>({checked:p.checked+1,targets:p.targets+(final.decision==='target'?1:0),
+    joined:p.joined+(final.result?.membershipState==='joined'&&final.decision==='target'?1:0),active:true}));
   console.log('Discovery outcome '+JSON.stringify({candidateId:task.candidateId,name:final.result?.observedName||task.name,
     decision:final.decision,reasons:final.reasonCodes,attempts:checkpoint.attempts,durationMs:final.durationMs,
     stageMs:{...final.stageMs,persistMs}}));
@@ -1039,6 +1053,8 @@ async function handleRunSourceStep(job){
   };
   for(const warning of batch.warnings.slice(0,4))console.warn('Discovery source warning: '+String(warning?.query||'source')+' · '+String(warning?.reason||'unavailable'));
   sendSourceResult(job,batch,crawled.sources,unstreamedGroups);
+  noteDiscoveryProgress(String(job.runId),(p)=>({step:batch.nextCursor,total:plan.length,groups:p.groups+crawled.scannedGroups.length,
+    sources:p.sources+crawled.sources.length+streamed.size,active:true}));
   console.log('Telegram source step: cursor '+batch.nextCursor+'/'+plan.length+', tabs '+(crawled.tabs||1)+', groups '+crawled.scannedGroups.length+', sources '+(crawled.sources.length+streamed.size)+', sourceMs '+(crawled.durationMs||0));
 }
 
@@ -1928,6 +1944,7 @@ function onLiveMessage(ws,raw){
           if(String(incomingTaskQueue[index].taskProcess).startsWith('discovery_run'))incomingTaskQueue.splice(index,1);
         }
         console.log('Discovery autonomous run paused from Work OS.');
+        if(discoveryProgress&&discoveryProgress.runId===runControl.runId)noteDiscoveryProgress(runControl.runId,()=>({active:false}));
       }
     }else if(message.type==='run_task'&&message.task){
       enqueueTask(ws,'discovery_run_task',message.task);
