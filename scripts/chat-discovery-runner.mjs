@@ -1081,12 +1081,16 @@ function sendSourceResult(job,batch,sources=[],scannedGroups=[]){
 // WhatsApp Web уже має в пам'яті: чати не відкриваються й не позначаються прочитаними. У Work OS іде тільки група, де є
 // ще не надіслане посилання; решту (дублікати, малі групи) відсіює та сама перевірка, що й для Telegram.
 const ownGroupInvitesFile=join(dirname(statusFile),'whatsapp-own-group-invites.json');
-const OWN_GROUP_HARVEST_MS=3*60*60_000;
+const OWN_GROUP_HARVEST_MS=60*60_000;
+const OWN_GROUP_BATCH=25;
+const OWN_GROUP_PAGES=8;
+const WHATSAPP_HEAP_RELOAD_MB=1500;
 async function harvestOwnWhatsappGroupInvites(job,cursor,total){
-  let stored={at:0,codes:[]};
+  let stored={at:0,codes:[],cursor:0};
   try{stored={...stored,...JSON.parse(readFileSync(ownGroupInvitesFile,'utf8'))};}catch{}
   if(Date.now()-Number(stored.at||0)<OWN_GROUP_HARVEST_MS)return;
-  const read=await readOwnGroupInvitesViaCdp({cdpBaseUrl:whatsappCdp}).catch(()=>({kind:'blocked',reason:'cdp_unavailable'}));
+  const read=await readOwnGroupInvitesViaCdp({cdpBaseUrl:whatsappCdp,start:Number(stored.cursor)||0,count:OWN_GROUP_BATCH,pages:OWN_GROUP_PAGES})
+    .catch(()=>({kind:'blocked',reason:'cdp_unavailable'}));
   if(read.kind!=='result'){
     console.warn('WhatsApp own groups: invites not read ('+read.reason+'), next try in 30 min.');
     writeStateFile(ownGroupInvitesFile,{...stored,at:Date.now()-OWN_GROUP_HARVEST_MS+30*60_000});
@@ -1110,8 +1114,15 @@ async function harvestOwnWhatsappGroupInvites(job,cursor,total){
       text:text.slice(0,45000),
     });
   }
-  writeStateFile(ownGroupInvitesFile,{at:Date.now(),codes:[...known].slice(-5000)});
-  console.log('WhatsApp own groups: '+read.groups.length+' group(s) with invites in memory, '+sources.length+' with new links sent to Work OS.');
+  writeStateFile(ownGroupInvitesFile,{at:Date.now(),codes:[...known].slice(-5000),cursor:read.next});
+  console.log('WhatsApp own groups: history of '+read.scanned+' of '+read.total+' groups read (+'+read.loaded+' earlier messages, tab '+read.heapMb+' MB), '
+    +read.groups.length+' group(s) with invites, '+sources.length+' with new links sent to Work OS.');
+  // Давні повідомлення лишаються в пам'яті вкладки: коли її стає забагато, одне перезавантаження WhatsApp Web (чекає, поки піде
+  // наше невідправлене).
+  if(read.heapMb>WHATSAPP_HEAP_RELOAD_MB){
+    const reset=await resetWhatsappPageViaCdp({cdpBaseUrl:whatsappCdp}).catch(()=>({kind:'blocked',reason:'cdp_unavailable'}));
+    console.log('WhatsApp tab reloaded to free memory: '+(reset.kind==='result'?'ok':reset.reason));
+  }
   if(!sources.length)return;
   for(let index=0;index<sources.length;index+=10){
     sendLive(liveWs,{type:'source_result',process:'discovery_run',runId:job.runId,partial:true,

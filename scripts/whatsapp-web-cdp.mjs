@@ -1442,7 +1442,7 @@ export async function readWhatsappHomeHealthViaCdp({cdpBaseUrl}={}) {
  * уже тримає в пам'яті вкладки: жоден чат не відкривається, нічого не позначається прочитаним і нічого не надсилається.
  * Повертає по одному запису на групу: назва, ідентифікатор і тексти повідомлень із посиланнями chat.whatsapp.com.
  */
-export async function readOwnGroupInvitesViaCdp({cdpBaseUrl}={}) {
+export async function readOwnGroupInvitesViaCdp({cdpBaseUrl,start=0,count=0,pages=0}={}) {
   if(!cdpBaseUrl)return {kind:'blocked',reason:'cdp_not_configured'};
   const base=normalizeLocalCdpBaseUrl(cdpBaseUrl);
   if(!base)return {kind:'blocked',reason:'cdp_not_local'};
@@ -1451,10 +1451,34 @@ export async function readOwnGroupInvitesViaCdp({cdpBaseUrl}={}) {
   const client=await createWhatsappPageClient(page);
   try{
     await client.send('Runtime.enable');
-    const response=await client.send('Runtime.evaluate',{returnByValue:true,expression:`(()=>{
+    // Давніша історія (2026-12-14): loadEarlierMsgs лише підвантажує повідомлення в пам'ять вкладки — чат не стає активним,
+    // лічильник непрочитаних не змінюється (перевірено: 177 до і після, 52 → 304 повідомлення, посилань 2 → 31).
+    // Групи обходяться по черзі (стабільний порядок за id), `count` за прохід, до `pages` сторінок кожна.
+    const response=await client.send('Runtime.evaluate',{returnByValue:true,awaitPromise:true,expression:`(async()=>{
       const collections=window.require?.('WAWebCollections');
       if(!collections?.Msg||!collections?.Chat)return {ok:false};
+      const loader=window.require?.('WAWebChatLoadMessages');
       const list=value=>typeof value?.getModelsArray==='function'?value.getModelsArray():(value?.models||[]);
+      const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+      const race=(promise,ms)=>Promise.race([promise,new Promise((_,reject)=>setTimeout(()=>reject(new Error('timeout')),ms))]);
+      const all=list(collections.Chat).filter(chat=>String(chat?.id?._serialized||'').endsWith('@g.us')&&!chat.isParentGroup)
+        .sort((a,b)=>String(a.id._serialized).localeCompare(String(b.id._serialized)));
+      const total=all.length;
+      const from=total?${Math.max(0,Number(start)||0)}%total:0;
+      const batch=${Math.max(0,Number(count)||0)}?all.slice(from,from+${Math.max(0,Number(count)||0)}):[];
+      let loaded=0;
+      if(loader?.loadEarlierMsgs){
+        for(const chat of batch){
+          for(let page=0;page<${Math.max(0,Number(pages)||0)};page++){
+            const before=list(chat.msgs).length;
+            try{await race(loader.loadEarlierMsgs({chat}),4000);}catch{break;}
+            const after=list(chat.msgs).length;
+            loaded+=Math.max(0,after-before);
+            if(after<=before)break;
+            await sleep(250);
+          }
+        }
+      }
       const re=/chat\\.whatsapp\\.com\\/(?:invite\\/)?[A-Za-z0-9]{18,24}/;
       const groups=new Map();
       for(const message of list(collections.Msg)){
@@ -1468,13 +1492,15 @@ export async function readOwnGroupInvitesViaCdp({cdpBaseUrl}={}) {
           group={id:remote,title:String(chat?.formattedTitle||chat?.name||chat?.groupMetadata?.subject||'').slice(0,180),texts:[]};
           groups.set(remote,group);
         }
-        if(group.texts.length<40)group.texts.push(text.slice(0,1500));
+        if(group.texts.length<80)group.texts.push(text.slice(0,1500));
       }
-      return {ok:true,groups:[...groups.values()]};
+      return {ok:true,groups:[...groups.values()],total,next:total?(from+batch.length)%total:0,loaded,scanned:batch.length,
+        heapMb:Math.round(Number(performance?.memory?.usedJSHeapSize||0)/1e6)};
     })()`}).catch(()=>null);
     const value=response?.result?.value;
     if(!value?.ok)return {kind:'blocked',reason:'whatsapp_store_unavailable'};
-    return {kind:'result',groups:Array.isArray(value.groups)?value.groups:[]};
+    return {kind:'result',groups:Array.isArray(value.groups)?value.groups:[],total:Number(value.total)||0,
+      next:Number(value.next)||0,loaded:Number(value.loaded)||0,scanned:Number(value.scanned)||0,heapMb:Number(value.heapMb)||0};
   }finally{client.close();}
 }
 
