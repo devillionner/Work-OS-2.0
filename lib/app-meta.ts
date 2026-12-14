@@ -1,8 +1,10 @@
-export const APP_VERSION = '3.24.117';
+export const APP_VERSION = '3.24.118';
 export const APP_RELEASE_DATE = '2026-12-14';
 
 // User-facing copy only. Keep each note short and plain; technical details belong in docs and commits.
 export const APP_CHANGES = [
+  'Автопошук переглядає всі твої приєднані Telegram-групи й бере з них запрошення WhatsApp і Viber — навіть коли Telegram обмежив пошук.',
+  'Посилання Viber у Telegram-групах знову знаходяться: раніше пошук Viber у чаті мовчки не виконувався через помилку.',
   'Запрошення, знайдені у Facebook, тепер потрапляють у «Знайти чати»: раніше Work OS їх відкидав як джерело не з Telegram.',
   'Facebook-пошук окремо шукає свіжі дописи з посиланнями на групи Viber для кожного міста.',
   '«Знайти чати» шукає запрошення всередині найбільших публічних Facebook-груп українців кожного міста (без вступу) і робить запит у Facebook раз на 5 хвилин.',

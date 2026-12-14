@@ -22,7 +22,7 @@ import {
   toWhatsAppWebInviteUrl,
 } from './whatsapp-web-cdp.mjs';
 import { JOINED_GROUPS_PER_STEP, recordDiscoverySourceOutcome, hydrateDiscoverySourceFeedback, telegramGroupDiscoveryPlan, telegramGroupSource } from './chat-discovery-source-crawl.mjs';
-import { TELEGRAM_PARALLEL_TABS, knownTelegramPeer, openTelegramWebSessions, rememberTelegramPeer, restoreTelegramPeerDirectory, restoreTelegramResolveBudget, scanTelegramGroupForInvites, searchTelegramPublicGroups, setTelegramChatListPeers, telegramChatListAge, telegramPeerDirectorySnapshot, telegramResolveBudgetSnapshot } from './telegram-web-cdp.mjs';
+import { TELEGRAM_PARALLEL_TABS, knownTelegramPeer, openTelegramWebSessions, rememberTelegramPeer, restoreTelegramPeerDirectory, restoreTelegramResolveBudget, scanTelegramGroupForInvites, searchTelegramPublicGroups, setTelegramChatListPeers, telegramChatListAge, telegramChatListGroups, telegramPeerDirectorySnapshot, telegramResolveBudgetSnapshot } from './telegram-web-cdp.mjs';
 import { MAX_REVISIT_GROUPS, isGroupScanDue, parseScanMemory, productiveGroupsDue, rememberScannedGroups } from './telegram-group-memory.mjs';
 import { VIBER_ENV_REASON_TEXT, cancelViberTask, runViberAndroid, viberActiveTask, viberPayloadFromTask } from './viber-android.mjs';
 import { searchFacebookGroupForInvites, searchFacebookGroups, searchFacebookPostsForInvites } from './facebook-discovery-cdp.mjs';
@@ -911,6 +911,14 @@ async function crawlTelegramGroupStep(step,local,onGroupSource=null,onProgress=n
     }else{
       groups=(step.groups||[]).filter(group=>!groupRecentlyScanned(scanned,group.username));
     }
+    // Приєднані групи акаунта (список чатів, ~200) відкриваються за номером — без пошуку й посилань, тож працюють і тоді, коли
+    // Telegram обмежив пошук (14.12 з ~17:00 глобальний пошук не повертав жодного чату). Власник: посилань WhatsApp і Viber у них багато.
+    // До кожного кроку — кілька ще не переглянутих (ключ peer:<номер>, той самий інтервал повтору).
+    const joined=telegramChatListGroups()
+      .filter(([peerId])=>!groupRecentlyScanned(scanned,'peer:'+peerId))
+      .slice(0,step.joinedLimit||JOINED_PEERS_PER_STEP)
+      .map(([peerId,title])=>({username:'',peerId,title,key:'peer:'+peerId}));
+    if(joined.length)groups=[...joined,...groups];
     let invitesFound=0;
     if(onProgress)onProgress(0,groups.length,0);
     // One shared cursor rather than a fixed split: group scans differ wildly in length, so a tab that
@@ -930,21 +938,21 @@ async function crawlTelegramGroupStep(step,local,onGroupSource=null,onProgress=n
           return;
         }
         if(scan.status==='deferred'){outcome.deferred=(outcome.deferred||0)+1;continue;}
-        outcome.scannedGroups.push(group.username);
+        if(group.username)outcome.scannedGroups.push(group.username);else outcome.peersScanned=(outcome.peersScanned||0)+1;
         // A group that could not be read at all (gone, join request only) counts as holding no invites, so
         // it falls back to the long cooldown instead of a daily revisit.
-        noteGroupScanned(group.username,scan.status==='scanned'?scan.invites.length:0);
+        noteGroupScanned(group.key||group.username,scan.status==='scanned'?scan.invites.length:0);
         if(scan.status!=='scanned'){
-          console.log(`Telegram [${session.label}] group @${group.username}: ${scan.status}`);
+          console.log(`Telegram [${session.label}] group ${group.username?'@'+group.username:'«'+group.title+'»'}: ${scan.status}`);
           if(onProgress)onProgress(outcome.scannedGroups.length,groups.length,invitesFound);
           continue;
         }
         const viberCount=scan.invites.filter(invite=>!String(invite.link||'').includes('chat.whatsapp.com')).length;
-        console.log(`Telegram [${session.label}] group @${group.username} (${scan.memberCount??'?'} members): ${scan.invites.length-viberCount} WhatsApp invites, ${viberCount} Viber links`);
+        console.log(`Telegram [${session.label}] group ${group.username?'@'+group.username:'«'+group.title+'»'} (${scan.memberCount??'?'} members): ${scan.invites.length-viberCount} WhatsApp invites, ${viberCount} Viber links`);
         invitesFound+=scan.invites.length;
         const source=telegramGroupSource(scan,{query,place:step.place||''});
         if(source){
-          if(onGroupSource){onGroupSource(source,group.username);outcome.streamedGroups=(outcome.streamedGroups||0)+1;}
+          if(onGroupSource){onGroupSource(source,group.username||group.key);outcome.streamedGroups=(outcome.streamedGroups||0)+1;}
           else outcome.sources.push(source);
         }
         if(onProgress)onProgress(outcome.scannedGroups.length,groups.length,invitesFound);
@@ -1263,9 +1271,30 @@ const telegramResolveBudgetFile=join(dirname(statusFile),'telegram-resolve-budge
 try{restoreTelegramResolveBudget(JSON.parse(readFileSync(telegramResolveBudgetFile,'utf8')));}catch{}
 function saveTelegramResolveBudget(){writeStateFile(telegramResolveBudgetFile,telegramResolveBudgetSnapshot());saveTelegramPeerDirectory();}
 const telegramPeersFile=join(dirname(statusFile),'telegram-peers.json');
+const JOINED_PEERS_PER_STEP=4;
 const TELEGRAM_CHAT_LIST_MAX_AGE_MS=24*60*60_000;
 try{restoreTelegramPeerDirectory(JSON.parse(readFileSync(telegramPeersFile,'utf8')));}catch{}
 function saveTelegramPeerDirectory(){writeStateFile(telegramPeersFile,telegramPeerDirectorySnapshot());}
+async function scanJoinedDuringHold(job,cursor,total){
+  const scanned=readScannedGroups();
+  if(!telegramChatListGroups().some(([peerId])=>!groupRecentlyScanned(scanned,'peer:'+peerId)))return false;
+  setStatus('working','Telegram: перевіряємо приєднані групи (пошук Telegram обмежено)');
+  sendLive(liveWs,{type:'source_progress',process:'discovery_run',runId:job.runId,activity:'Пошук Telegram обмежено — переглядаю приєднані групи'});
+  const crawled=await crawlTelegramGroupStep({kind:'joined',groups:[],joinedLimit:10},{runId:job.runId},(source)=>{
+    sendLive(liveWs,{type:'source_result',process:'discovery_run',runId:job.runId,partial:true,
+      batch:{nextCursor:cursor,searched:0,done:false,totalTasks:total},sources:[source],scannedGroups:[]});
+  });
+  console.log(`Telegram joined groups during hold: ${crawled.peersScanned||0} read, ${crawled.streamedGroups||0} with links, ${crawled.deferred||0} not opened${crawled.blockedReason?', '+crawled.blockedReason:''}.`);
+  // Жодної не відкрито — не крутимося кожні 20 с, а чекаємо звичайного повтору кроку.
+  if(crawled.blockedReason||crawled.interrupted||!crawled.peersScanned)return false;
+  if(telegramRetryTimer)clearTimeout(telegramRetryTimer);
+  telegramRetryTimer=setTimeout(()=>{
+    telegramRetryTimer=null;
+    if(runControl.active&&runControl.runId===job.runId&&liveWs&&liveWs.readyState===WebSocket.OPEN)enqueueTask(liveWs,'discovery_run_source',job);
+  },20_000);
+  return true;
+}
+
 function deferTelegramStep(job,hold,fresh=false){
   const at=new Date(hold.until).toLocaleTimeString('uk-UA',{timeZone:'Europe/Kyiv',hour:'2-digit',minute:'2-digit'});
   if(fresh)console.warn(`Telegram source: ${hold.reason}, retry ${hold.attempt+1} of the same step at ${at} (Kyiv); the queue stays free meanwhile.`);
@@ -1312,7 +1341,11 @@ async function handleRunSourceStep(job){
   // runner чекали (17:18–17:40). Тепер крок відкладається таймером, задача відпускає чергу, а час повтору лежить у файлі
   // (перезапуск runner не скидає очікування і не б'є Telegram одразу знову).
   const hold=readTelegramHold();
-  if(hold&&hold.until>Date.now()){deferTelegramStep(job,hold);return;}
+  if(hold&&hold.until>Date.now()){
+    // Поки пошук і посилання Telegram обмежені, приєднані групи (за номером) переглядаються далі — без пошуку й без зсуву кроку.
+    if(await scanJoinedDuringHold(job,cursor,plan.length))return;
+    deferTelegramStep(job,hold);return;
+  }
   const crawled=await crawlTelegramGroupStep(step,{runId:job.runId},(source,username)=>{
     streamed.add(String(username).toLowerCase());
     sendLive(liveWs,{type:'source_result',process:'discovery_run',runId:job.runId,partial:true,

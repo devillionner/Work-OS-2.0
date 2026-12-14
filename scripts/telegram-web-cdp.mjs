@@ -456,7 +456,10 @@ export class TelegramWebSession {
   async searchInOpenChat(text) {
     // Each group is opened fresh from the chat list, so its in-chat search starts closed. (The header keeps
     // a transparent search input, so "is an input visible" cannot tell whether search is open.)
-    const opened = await this.click(`[...document.querySelectorAll('#MiddleColumn .MiddleHeader button')]
+    // Пошук, уже відкритий попереднім запитом (Escape його не закриває), не відкривається вдруге: друге натискання кнопки
+    // відкриває вибір «From:», і пошук Viber після WhatsApp не виконувався в жодній групі (виявлено 14.12, 3.24.118).
+    const active = await this.evaluate(`Boolean(document.querySelector('#MiddleColumn .MiddleHeader.search-active'))`);
+    const opened = active || await this.click(`[...document.querySelectorAll('#MiddleColumn .MiddleHeader button')]
       .find(b=>/search|пошук|поиск/iu.test(b.getAttribute('aria-label')||b.title||''))`);
     if (!opened) return { opened: false };
     // Поле з'являється за 0,3–0,8 с, а після переходу за посиланням і пізніше; фіксовані 800 мс давали search_unavailable
@@ -467,8 +470,10 @@ export class TelegramWebSession {
       focused = await this.focusInChatSearchInput();
     }
     if (!focused) return { opened: false };
+    // Лише власний текст поля (фільтр «від:» — чіп у полі), без списку результатів: він теж усередині .SearchInput, і повідомлення
+    // з «від:» у тексті вимикало пошук (14.12: «БАЗАР ПІДГОРОДНЕ ОТГ» — telegram_search_filtered на другому пошуку, Viber не шукався).
     const filtered = await this.evaluate(`/(?:^|\\s)(?:from|від|от):/iu.test([...document.querySelectorAll('#MiddleColumn .SearchInput')]
-      .map(el=>el.innerText||'').join(' '))`);
+      .map(el=>{let text=el.innerText||'';for(const r of el.querySelectorAll('.MiddleSearchResult, [class*="results"], [class*="Results"]'))text=text.replace(r.innerText||'','');return text.slice(0,200);}).join(' '))`);
     if (filtered) return { opened: false, reason: 'telegram_search_filtered' };
     await this.paced();
     await this.client.send('Input.insertText', { text });
@@ -548,7 +553,7 @@ export function restoreTelegramResolveBudget(saved) {
 }
 
 // Номери груп акаунта: за @іменем (записується після кожного відкриття посиланням) і за назвою (зі списку чатів).
-const peerDirectory = { byUsername: new Map(), byTitle: new Map(), titlesAt: 0 };
+const peerDirectory = { byUsername: new Map(), byTitle: new Map(), titles: new Map(), titlesAt: 0 };
 export function normalizeTelegramTitle(title) {
   return String(title || '').toLowerCase().normalize('NFKC').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 }
@@ -561,29 +566,40 @@ export function setTelegramChatListPeers(entries, at = Date.now()) {
   const counts = new Map();
   for (const [, title] of entries) { const key = normalizeTelegramTitle(title); counts.set(key, (counts.get(key) || 0) + 1); }
   // Дві групи з однаковою назвою — жодну не відкриваємо за назвою (можна потрапити не туди).
-  for (const [peerId, title] of entries) { const key = normalizeTelegramTitle(title); if (key && counts.get(key) === 1) peerDirectory.byTitle.set(key, String(peerId)); }
+  for (const [peerId, title] of entries) {
+    const key = normalizeTelegramTitle(title);
+    peerDirectory.titles.set(String(peerId), String(title));
+    if (key && counts.get(key) === 1) peerDirectory.byTitle.set(key, String(peerId));
+  }
   peerDirectory.titlesAt = at;
 }
 export function telegramPeerDirectorySnapshot() {
-  return { byUsername: [...peerDirectory.byUsername], byTitle: [...peerDirectory.byTitle], titlesAt: peerDirectory.titlesAt };
+  return { byUsername: [...peerDirectory.byUsername], byTitle: [...peerDirectory.byTitle], titles: [...peerDirectory.titles], titlesAt: peerDirectory.titlesAt };
 }
 export function restoreTelegramPeerDirectory(saved) {
   if (!saved) return;
   for (const [key, value] of Array.isArray(saved.byUsername) ? saved.byUsername : []) peerDirectory.byUsername.set(String(key), String(value));
   for (const [key, value] of Array.isArray(saved.byTitle) ? saved.byTitle : []) peerDirectory.byTitle.set(String(key), String(value));
+  for (const [key, value] of Array.isArray(saved.titles) ? saved.titles : []) peerDirectory.titles.set(String(key), String(value));
   peerDirectory.titlesAt = Number(saved.titlesAt) || 0;
 }
 export function telegramChatListAge(now = Date.now()) { return now - peerDirectory.titlesAt; }
+/** Усі групи зі списку чатів акаунта: [номер, назва]. */
+export function telegramChatListGroups() {
+  return [...peerDirectory.byTitle].map(([key, peerId]) => [peerId, peerDirectory.titles.get(peerId) || key]);
+}
 export function knownTelegramPeer(username, title) {
   return peerDirectory.byUsername.get(String(username).toLowerCase()) || (title ? peerDirectory.byTitle.get(normalizeTelegramTitle(title)) : '') || '';
 }
 
 // Opens one public group WITHOUT joining and collects the WhatsApp invites (and Viber links) posted in it.
-export async function scanTelegramGroupForInvites(session, { username, title = '' }) {
+export async function scanTelegramGroupForInvites(session, { username = '', title = '', peerId: directPeer = '' }) {
   // Група зі списку чатів акаунта — за номером, без пошуку й без посилання (ліміт resolveUsername не витрачається).
-  const peerId = knownTelegramPeer(username, title);
+  // Приєднана група без @імені (3.24.118) приходить одразу з номером; відкрити її інакше неможливо.
+  const peerId = directPeer || knownTelegramPeer(username, title);
   let opened = peerId ? await session.openByPeer(peerId, username) : null;
-  if (opened) rememberTelegramPeer(username, peerId);
+  if (opened && username) rememberTelegramPeer(username, peerId);
+  if (!opened && !username) return { kind: 'result', status: 'deferred', username, title, invites: [] };
   if (!opened) opened = await session.openSearchResult(username);
   // Nothing in the panel yet (a «joined»/revisit step searches nothing of its own), so look the chat up.
   // Telegram's global search matches a bare word against chat TITLES; only «@handle» resolves the username
@@ -658,19 +674,19 @@ export async function scanTelegramGroupForInvites(session, { username, title = '
   await session.closeInChatSearch();
   // Viber links in the same group (ROADMAP 1e). A failed or unavailable second search never spoils the
   // WhatsApp result above: the group is still «scanned», just without Viber links this time.
-  // 2026-12-14: у 1280 переглянутих групах — жодного посилання Viber, а другий пошук коштував час на кожній групі. Вимкнено;
-  // повернути — TELEGRAM_SCAN_VIBER = true.
+  // 2026-12-14: у 1280 закордонних групах із пошуку — жодного посилання Viber, і пошук вимикали. Власник: у його приєднаних
+  // чатах (переважно в Україні) посилань Viber багато, а окремого джерела Viber немає — увімкнено знову (3.24.118).
   const viber = TELEGRAM_SCAN_VIBER ? await scanOpenChatForViber(session) : { flood: false, links: new Map() };
   if (viber.flood) return { kind: 'blocked', reason: 'telegram_flood_wait' };
   for (const [link, text] of viber.links) if (!snippets.has(link)) snippets.set(link, text);
   return {
-    kind: 'result', status: 'scanned', username, title: chat.title || opened.title,
+    kind: 'result', status: 'scanned', username, peerId: peerId || opened.peerId || '', title: chat.title || opened.title,
     memberCount: parseTelegramMemberCount(chat.status || opened.status),
     invites: [...snippets.entries()].map(([link, text]) => ({ link, text })),
   };
 }
 
-const TELEGRAM_SCAN_VIBER = false;
+const TELEGRAM_SCAN_VIBER = true;
 
 async function scanOpenChatForViber(session) {
   const links = new Map();

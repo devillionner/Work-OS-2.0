@@ -248,10 +248,12 @@ export function telegramGroupDiscoveryPlan(seed,joinedGroups=[]){
 
 // Source text for the Work OS preview: one entry per scanned Telegram group that posted WhatsApp invites.
 export function telegramGroupSource(scan,{query='',place=''}={}){
-  if(!scan||!Array.isArray(scan.invites)||!scan.invites.length||!scan.username)return null;
-  const title=String(scan.title||scan.username).slice(0,180);
+  const privateId=/^-100\d+$/.test(String(scan?.peerId||''))?String(scan.peerId).slice(4):'';
+  if(!scan||!Array.isArray(scan.invites)||!scan.invites.length||(!scan.username&&!privateId))return null;
+  const title=String(scan.title||scan.username||'Telegram').slice(0,180);
   return {
-    sourceUrl:'https://t.me/'+scan.username,
+    // Приєднана група без @імені — посилання на неї через номер (t.me/c/…), лише як мітка джерела.
+    sourceUrl:scan.username?'https://t.me/'+scan.username:'https://t.me/c/'+privateId,
     sourceTitle:title,
     query:String(query||('Telegram · '+title)).slice(0,500),
     seedLabel:String(place||title).slice(0,180),
