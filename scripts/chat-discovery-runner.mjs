@@ -942,6 +942,9 @@ async function crawlTelegramGroupStep(step,local,onGroupSource=null,onProgress=n
         // A group that could not be read at all (gone, join request only) counts as holding no invites, so
         // it falls back to the long cooldown instead of a daily revisit.
         noteGroupScanned(group.key||group.username,scan.status==='scanned'?scan.invites.length:0);
+        // Приєднана група без @імені не має назви, яку Work OS підтвердив би у run_source_applied, — позначаємо одразу,
+        // інакше порожні групи переглядались би по колу (14.12, «важлива інформація» двічі за 5 хв).
+        if(group.key&&!group.username&&!(scan.status==='scanned'&&scan.invites.length))markGroupsScanned([group.key]);
         if(scan.status!=='scanned'){
           console.log(`Telegram [${session.label}] group ${group.username?'@'+group.username:'«'+group.title+'»'}: ${scan.status}`);
           if(onProgress)onProgress(outcome.scannedGroups.length,groups.length,invitesFound);

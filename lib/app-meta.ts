@@ -1,8 +1,9 @@
-export const APP_VERSION = '3.24.119';
+export const APP_VERSION = '3.24.120';
 export const APP_RELEASE_DATE = '2026-12-14';
 
 // User-facing copy only. Keep each note short and plain; technical details belong in docs and commits.
 export const APP_CHANGES = [
+  'Приєднані Telegram-групи без посилань більше не переглядаються по колу: кожна — раз на кілька днів.',
   'Пошук Telegram-груп за містами бере 6 ключових слів із твоєї таблиці замість 3.',
   'Вкладки Facebook у браузері runner більше не накопичуються.',
   'Автопошук переглядає всі твої приєднані Telegram-групи й бере з них запрошення WhatsApp і Viber — навіть коли Telegram обмежив пошук.',
