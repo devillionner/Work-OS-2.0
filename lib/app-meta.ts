@@ -1,8 +1,9 @@
-export const APP_VERSION = '3.24.114';
+export const APP_VERSION = '3.24.115';
 export const APP_RELEASE_DATE = '2026-12-14';
 
 // User-facing copy only. Keep each note short and plain; technical details belong in docs and commits.
 export const APP_CHANGES = [
+  'Facebook-пошук бере лише свіжі дописи й працює у власній вкладці: менше старих відкликаних посилань.',
   '«Знайти чати» шукає запрошення WhatsApp і Viber у дописах Facebook за містами з таблиці: раз на 10 хвилин один запит, лише читання — без вступу в групи й без дописів.',
   'Автопост Telegram відкриває чати зі списку чатів акаунта за номером: ліміт Telegram на посилання більше не зупиняє публікацію; назва чату, як і раніше, звіряється перед відправкою.',
   'Автопошук відкриває твої Telegram-групи зі списку чатів за їхнім номером: без посилань, тож ліміт Telegram не витрачається і не заважає автопосту.',
