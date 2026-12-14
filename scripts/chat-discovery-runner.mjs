@@ -791,6 +791,8 @@ async function processCommunityCandidate(task,pre){
   // Відсів до вступу: лише дані запрошення (queryGroupInvite), без жодної дії в WhatsApp.
   if(pre.topicMatch==='mismatch')return communityReject(task,pre,['community_not_supported','topic_mismatch']);
   if(Number.isFinite(pre.subgroupCount)&&pre.subgroupCount<2)return communityReject(task,pre,['community_no_fit_subgroup']);
+  // Учасники підгрупи — завжди учасники спільноти: спільнота менша за поріг не може мати підгрупи від 300.
+  if(!pre.alreadyMember&&Number.isFinite(pre.memberCount)&&pre.memberCount<DISCOVERY_MIN_MEMBERS)return communityReject(task,pre,['community_no_fit_subgroup','too_few_members']);
   if(!pre.alreadyMember){
     if(pre.approvalRequired)return communityReject(task,pre,['community_not_supported','approval_required']);
     if(pre.topicMatch!=='match'&&!looksUkrainianName(evidence))return communityReject(task,pre,['community_not_supported','unknown_topic_match']);
