@@ -315,7 +315,10 @@ export function extractInviteRecords(
 
 export function isLikelyUkrainianCommunity(value: string): boolean {
   const text = value.toLocaleLowerCase('uk-UA').normalize('NFKC');
-  const ukrainianSignal = /(україн|украин|ukrain|🇺🇦)/u.test(text);
+  // 3.24.121: українська мова теж є фактом (ї, є, ґ — лише в українській; «і» без ы/э/ъ/ё — не білоруська й не російська).
+  // Без цього відкидались запрошення з приєднаних груп власника й груп Facebook («Ляльковий ринок», «Робота Київ»), де слова «україн» немає.
+  const ukrainianLanguage = /[їєґ]/u.test(text) || (/(?<!\p{L})і(?!\p{L})|\p{L}і|і\p{L}/u.test(text) && !/[ыэъё]/u.test(text));
+  const ukrainianSignal = ukrainianLanguage || /(україн|украин|ukrain|🇺🇦)/u.test(text);
   if (!ukrainianSignal) return false;
   const spamSignal = /(crypto|(?<!\p{L})крипт|bitcoin|forex|casino|казино|betting|(?<!\p{L})ставк[аи]|dating|знакомств|знайомств|escort|ескорт|onlyfans|adult|18\+|nft|airdrop|signals?\b|binary options)/u.test(text);
   return !spamSignal;

@@ -1182,6 +1182,10 @@ const FACEBOOK_GROUPS_PER_PLACE=4;
 const FACEBOOK_GROUP_MIN_MEMBERS=5000;
 const FACEBOOK_GROUP_REVISIT_MS=7*24*60*60_000;
 const FACEBOOK_IN_GROUP_QUERIES=['chat.whatsapp.com','invite.viber.com'];
+function facebookCountryOf(place){
+  const city=(runPlan?.seedData?.cities||[]).find(item=>String(item?.uk||item?.name||'').trim()===String(place||''));
+  return String(city?.country||'');
+}
 function facebookPlaces(seedData){
   const cities=[...(seedData?.cities||[])].filter(city=>String(city?.uk||city?.name||'').trim())
     .sort((a,b)=>Number(b.population||0)-Number(a.population||0));
@@ -1252,7 +1256,8 @@ async function handleFacebookSourceTask(task){
     sourceTitle:String(found.query).slice(0,180),
     query:String(found.query).slice(0,500),
     seedLabel:String(found.place).slice(0,180),
-    context:String(found.place).slice(0,180),
+    // Місто з країною («Київ, Україна»): Work OS приймає запрошення лише з ознакою української спільноти, а для міст України це факт.
+    context:[found.place,facebookCountryOf(found.place)].filter(Boolean).join(', ').slice(0,180),
     text:(invite.text+'\n'+invite.link).slice(0,45000),
   }));
   for(let start=0;start<sources.length;start+=10){
