@@ -52,6 +52,22 @@ const joinedViaInvitePattern = /(?:you (?:joined|were added) (?:via|using|throug
 // prayer groups. Checked against the group's own name/description only. Mirrors NON_TARGET_GROUP_PATTERN.
 const nonTargetGroupPattern = /(?:церк|церков|храм|парафі|приход|монастир|монастыр|православн|католиц|греко-?католи|біблі|библи|молит(?:в|ов)|богослуж|єпарх|епарх|проповід|пропове|church|parish|bible|prayer|monaster|orthodox|catholic|екскурс|экскурс|турагент|туроператор|турфірм|турфирм|(?<!\p{L})тур(?:и|ы)(?!\p{L})|excursion|sightseeing|tour\s*(?:agency|operator|guide))/iu;
 const spamPattern = /(?:crypto|(?<!\p{L})крипт|bitcoin|forex|casino|казино|betting|(?<!\p{L})ставк[аи]|dating|знакомств|знайомств|escort|ескорт|onlyfans|adult|18\+|nft|airdrop|signals?\b|binary options)/iu;
+// Правила групи в описі («❌Заборонено: контент 18+, реклама казино…») — не тема групи: без них опис перевіряється
+// на спам і нецільову тематику. Прибирається рядок зі словом заборони і пункти після заголовка «Заборонено:» до роздільника.
+const ruleHeaderPattern = /(?:заборонен|запрещен|forbidden|prohibited|not\s+allowed|не\s+допуска|❌|🚫|⛔)/iu;
+export function withoutGroupRules(text) {
+  const out = [];
+  let inRules = false;
+  for (const line of String(text || '').split(/\r?\n/u)) {
+    const trimmed = line.trim();
+    if (!trimmed || /^[\s_\-=─—–•.*~]{4,}$/u.test(trimmed)) { inRules = false; out.push(line); continue; }
+    if (ruleHeaderPattern.test(trimmed)) { inRules = /[:：]\s*$/u.test(trimmed); continue; }
+    if (inRules && /^(?:\d+[).]|[-•*❗]|▪|✖)/u.test(trimmed)) continue;
+    inRules = false;
+    out.push(line);
+  }
+  return out.join('\n');
+}
 const ukrainianAudiencePattern = /(?:україн(?:ц|ськ)|украин(?:ц|ск)|ukrainians?|ukraińcy|ukrajinci|ucraineni|oekraïners|🇺🇦|\bвпо\b|біженц|переселенц)/iu;
 const foreignAudiencePattern = /(?:\bisrael(?:i|is)?\b|ізраїл|израил|ישרא|\bhebrew\b|іврит|иврит)/iu;
 const adsForbiddenPattern = /(?:no\s+(?:ads?|advertis(?:ing|ements?))|advertis(?:ing|ements?)\s+(?:is\s+)?(?:forbidden|prohibited)|(?:реклам[ауи]|оголошення)\s+(?:суворо\s+)?заборонен|без\s+реклами|(?:реклам[ауы]|объявления)\s+(?:строго\s+)?запрещен|без\s+рекламы)/iu;
@@ -167,7 +183,8 @@ export async function queryWhatsappInviteViaCdp(
     const description=String(value.desc||'').trim();
     const evidence=`${observedName}\n${description}`;
     const memberCount=Number.isFinite(Number(value.size))&&Number(value.size)>0?Number(value.size):undefined;
-    const topicMatch=spamPattern.test(evidence)||nonTargetGroupPattern.test(evidence)||foreignAudiencePattern.test(evidence)
+    const topicEvidence=withoutGroupRules(evidence);
+    const topicMatch=spamPattern.test(topicEvidence)||nonTargetGroupPattern.test(topicEvidence)||foreignAudiencePattern.test(topicEvidence)
       ?'mismatch'
       :ukrainianAudiencePattern.test(evidence)?'match':'unknown';
     let adsPolicy;
@@ -377,7 +394,8 @@ export async function joinWhatsappInviteViaRuntime(
       String(value.subject||''),String(value.desc||''),
       String(value.parentTitle||''),String(value.parentDesc||''),
     ].join('\n');
-    const topicMatch=spamPattern.test(identityEvidence)||nonTargetGroupPattern.test(identityEvidence)||spamMessages>=3
+    const identityTopic=withoutGroupRules(identityEvidence);
+    const topicMatch=spamPattern.test(identityTopic)||nonTargetGroupPattern.test(identityTopic)||spamMessages>=3
       ?'mismatch'
       :foreignAudiencePattern.test(identityEvidence)&&ukrainianMessages<2
         ?'mismatch'
@@ -2088,7 +2106,8 @@ export function deriveWhatsappQualification(snapshot) {
   const recentMessages = messages.slice(-20);
   const spamMessages = recentMessages.filter((value) => spamPattern.test(value)).length;
   const ukrainianMessages = recentMessages.filter((value) => ukrainianConversationPattern.test(value)).length;
-  const topicMatch = spamPattern.test(identityText) || nonTargetGroupPattern.test(identityText) || spamMessages >= 3
+  const identityTopic = withoutGroupRules(identityText);
+  const topicMatch = spamPattern.test(identityTopic) || nonTargetGroupPattern.test(identityTopic) || spamMessages >= 3
     ? 'mismatch'
     : foreignAudiencePattern.test(identityText) && ukrainianMessages < 2
       ? 'mismatch'

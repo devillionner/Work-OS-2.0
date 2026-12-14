@@ -320,7 +320,9 @@ export function isLikelyUkrainianCommunity(value: string): boolean {
   const ukrainianLanguage = /[їєґ]/u.test(text) || (/(?<!\p{L})і(?!\p{L})|\p{L}і|і\p{L}/u.test(text) && !/[ыэъё]/u.test(text));
   const ukrainianSignal = ukrainianLanguage || /(україн|украин|ukrain|🇺🇦)/u.test(text);
   if (!ukrainianSignal) return false;
-  const spamSignal = /(crypto|(?<!\p{L})крипт|bitcoin|forex|casino|казино|betting|(?<!\p{L})ставк[аи]|dating|знакомств|знайомств|escort|ескорт|onlyfans|adult|18\+|nft|airdrop|signals?\b|binary options)/u.test(text);
+  // 3.24.129: рядки правил («❌ заборонено: 18+, казино») — не тема спільноти; спам шукаємо без них.
+  const withoutRules = text.split(/\r?\n/u).filter((line) => !/(заборонен|запрещен|forbidden|prohibited|not\s+allowed|❌|🚫|⛔)/u.test(line)).join('\n');
+  const spamSignal = /(crypto|(?<!\p{L})крипт|bitcoin|forex|casino|казино|betting|(?<!\p{L})ставк[аи]|dating|знакомств|знайомств|escort|ескорт|onlyfans|adult|18\+|nft|airdrop|signals?\b|binary options)/u.test(withoutRules);
   return !spamSignal;
 }
 
