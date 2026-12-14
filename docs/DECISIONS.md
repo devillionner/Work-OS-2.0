@@ -746,3 +746,9 @@ vinext (App Router, сумісний з Next, на Vite + Cloudflare Workers) ·
 
 - Замір (лише читання колекцій): з 400 груп власника в WhatsApp 322 мають опис, 72 — з посиланнями chat.whatsapp.com (87 різних кодів). Читач «своїх груп» брав лише історію повідомлень.
 - `readOwnGroupDescriptionsViaCdp` (без мережі) → раз на добу в `handleWaSubgroupsTask` у Work OS по 10 джерел (`web.whatsapp.com/#<gid>`, «WhatsApp · описи груп»); змінений опис — повторно (`ownDescSeen`: довжина + початок). Дублікати відсіює Work OS.
+
+## 3.24.133 — 2026-12-15 — Перевірений вихід із групи, справжнє членство (Claude Code)
+
+- «БАРАХОЛКА. Люнен»: runner вступив, посилання 401, `sendExitGroup` повернув успіх, але власник лишився учасником (знайдено 15.12 ~00:50, вийшов вручну тим самим `leaveWhatsappGroupViaRuntime`, перевірено `iAmMember()` = false). Решта 6 виходів підгруп — підтверджено.
+- `leaveWhatsappGroupViaRuntime`: після `sendExitGroup` до 6 с чекає `participants.iAmMember()` = false (або `isReadOnly`), інакше ще одна спроба; не вийшло — `still_member` (runner пише `+leave_failed`).
+- `listCommunitySubgroupsViaCdp`: `joined` — за `iAmMember()`, а не за наявністю метаданих (вони лишаються після виходу; спільнота «Люнен 🇩🇪» показала 5 уже покинутих підгруп як «joined», і шлях спільноти просив посилання без вступу → 403).

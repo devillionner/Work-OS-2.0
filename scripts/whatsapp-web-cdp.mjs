@@ -454,8 +454,15 @@ export async function leaveWhatsappGroupViaRuntime(
         const chats=window.require('WAWebCollections').Chat;
         const chat=chats.get(wid)||(chats.find?await chats.find(wid):null);
         if(!chat)return {ok:false,reason:'chat_not_found'};
-        const result=await window.require('WAWebExitGroupAction').sendExitGroup(chat);
-        return {ok:result!==false};
+        // Вихід одразу після вступу часом не доходить (15.12: «БАРАХОЛКА. Люнен» лишилась): перевіряємо членство й повторюємо раз.
+        const member=()=>{const meta=window.require('WAWebGroupMetadataCollection').get(wid);const m=meta?.participants?.iAmMember?.();return m===undefined?!chat.isReadOnly:m;};
+        for(let attempt=0;attempt<2;attempt++){
+          const result=await window.require('WAWebExitGroupAction').sendExitGroup(chat);
+          if(result===false)return {ok:false,reason:'exit_refused'};
+          for(let i=0;i<12&&member();i++)await new Promise(r=>setTimeout(r,500));
+          if(!member())return {ok:true,attempts:attempt+1};
+        }
+        return {ok:false,reason:'still_member'};
       }catch(error){return {ok:false,name:String(error?.name||''),message:String(error?.message||error||'')}}})()`,
       returnByValue:true,
       awaitPromise:true,
@@ -2747,7 +2754,7 @@ export async function listCommunitySubgroupsViaCdp(parent, { cdpBaseUrl } = {}) 
     for(const item of list){
       const id=String(item?.id?._serialized||item?.id||'');
       const row={id,subject:String(item?.subject||'').slice(0,180),defaultSubgroup:item?.defaultSubgroup===true,generalSubgroup:item?.generalSubgroup===true,
-        hiddenSubgroup:item?.hiddenSubgroup===true,approval:item?.membershipApprovalMode===true,joined:Boolean(id&&GM.get(id)),size:null,suspended:false,error:''};
+        hiddenSubgroup:item?.hiddenSubgroup===true,approval:item?.membershipApprovalMode===true,joined:Boolean(id&&GM.get(id)?.participants?.iAmMember?.()),size:null,suspended:false,error:''};
       if(id&&!row.defaultSubgroup&&!row.hiddenSubgroup&&sized<30){
         sized++;
         try{
