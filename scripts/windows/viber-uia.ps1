@@ -703,7 +703,20 @@ switch ($Command) {
             $data = New-Object Windows.Forms.DataObject
             $data.SetImage($img)
             [Windows.Forms.Clipboard]::SetDataObject($data, $true)
-            $ok = FieldMenu $composer 'Paste'
+            # 14.12: у двох чатах поспіль «Paste» не знайшовся, а за хвилину в тому самому стані був і активний — меню з'являється не одразу.
+            # До трьох спроб з довшою паузою; не вийшло — у відповіді пункти меню, які було видно (для журналу).
+            $seen = @()
+            for ($try = 0; $try -lt 3 -and -not $ok; $try++) {
+                if ($try) { Start-Sleep -Milliseconds 600 }
+                $ok = FieldMenu $composer 'Paste'
+                if (-not $ok) {
+                    $c1 = CenterOf $composer; RightClickAt $c1[0] $c1[1]; Start-Sleep -Milliseconds 700
+                    $seen = @($win.FindAll([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition($AE::ControlTypeProperty, [System.Windows.Automation.ControlType]::MenuItem))) | ForEach-Object { $_.Current.Name + ':' + $_.Current.IsEnabled })
+                    $pasteItem = MenuItemByName 'Paste'
+                    if ($pasteItem -and $pasteItem.Current.IsEnabled) { [void](ClickNode $pasteItem); Start-Sleep -Milliseconds 300; $ok = $true }
+                    else { PostKey 0x1B; Start-Sleep -Milliseconds 200; ClickAt $c1[0] $c1[1]; Start-Sleep -Milliseconds 200 }
+                }
+            }
             Start-Sleep -Milliseconds 700
         } finally {
             try {
@@ -712,7 +725,7 @@ switch ($Command) {
             } catch { }
             if ($img) { $img.Dispose() }
         }
-        Reply @{ ok = $ok; reason = $(if ($ok) { '' } else { 'paste_menu_missing' }) }
+        Reply @{ ok = $ok; reason = $(if ($ok) { '' } else { 'paste_menu_missing: ' + ($seen -join ', ') }) }
     }
     'preview' {
         $closeRect = RectOf $previewClose
