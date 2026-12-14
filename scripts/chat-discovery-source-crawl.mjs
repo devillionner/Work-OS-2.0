@@ -42,7 +42,7 @@ function adjustSourceScore(key,delta){
 }
 export function recordDiscoverySourceOutcome(sources,decision,reasons=[],result={}) {
   const memberCount=Number(result?.memberCount);
-  const viableSize=Number.isFinite(memberCount)&&memberCount>=700&&memberCount<=18000;
+  const viableSize=Number.isFinite(memberCount)&&memberCount>=300&&memberCount<=18000;
   const hardReject=reasons.some(reason=>['too_few_members','too_many_members','cannot_write','ads_forbidden','topic_mismatch','invalid_whatsapp_link'].includes(reason));
   const usableSignal=viableSize&&result?.canWrite!==false&&!hardReject;
   for(const source of sources||[]){

@@ -5,6 +5,8 @@ import { join } from 'node:path';
 
 // Real WhatsApp invite resolution can exceed 20s before the factual join/retry modal appears.
 const DEFAULT_TIMEOUT_MS = 45_000;
+// Поріг учасників цільового чату — та сама цифра, що DISCOVERY_MIN_MEMBERS у lib/chat-discovery/domain.ts.
+const DISCOVERY_MIN_MEMBERS = 300;
 // WhatsApp autopost lease is 90 s (lib/messenger-automation.ts). Target verification and
 // payload preparation share one 45 s budget and confirmation gets at most 30 s, so a send can
 // never happen or be confirmed after the lease has passed to another claim.
@@ -2145,7 +2147,7 @@ async function enrichJoinedQualification(client, task, result) {
     ...deriveWhatsappQualification(before),
     ...(liveCanWrite===undefined?{}:{canWrite:liveCanWrite}),
   };
-  const minMembers=Math.max(700,Number(task.minMembers)||700);
+  const minMembers=DISCOVERY_MIN_MEMBERS;
   const maxMembers=18000;
   if(Number.isFinite(combined.memberCount)&&(combined.memberCount<minMembers||combined.memberCount>maxMembers)){
     return {...result,...combined};

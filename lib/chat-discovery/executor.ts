@@ -2,7 +2,7 @@ import { readChatState } from '../chats/state.ts';
 import { transitionChat } from '../chats/transitions.ts';
 import { changeChatLeave } from '../chats/leave.ts';
 import { supportsChatLeaveChecklist } from '../chats/leave-policy.ts';
-import { DiscoveryError, type DiscoveryDecision } from './domain.ts';
+import { DISCOVERY_MIN_MEMBERS, DiscoveryError, type DiscoveryDecision } from './domain.ts';
 
 export type DiscoveryExecutorAction =
   | 'join_and_inspect'
@@ -103,7 +103,7 @@ export async function readDiscoveryExecutorQueue(
       link: candidate.normalized_link,
       action,
       decision: candidate.decision,
-      minMembers: 700,
+      minMembers: DISCOVERY_MIN_MEMBERS,
       resultAction: action === 'leave' ? 'executor-leave' : 'inspect',
       runtime: candidate.platform === 'whatsapp' ? 'whatsapp_web' : 'viber_native',
       expectedTarget: { name: candidate.name, link: candidate.normalized_link },

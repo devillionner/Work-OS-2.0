@@ -1,5 +1,6 @@
 import { cleanChatName, normalizeGroupLink, suggestedChatName } from '../chats/bulk-input.ts';
 import {
+  DISCOVERY_MIN_MEMBERS,
   DiscoveryError,
   evaluateDiscoveryCandidate,
   handoffDiscoveryCandidate,
@@ -64,7 +65,7 @@ export async function previewTelegramDiscoveryText(
   }):[];
   const preview=await prepareLocalPreviews(db,userId,records,{
     knownLinks:cleanKnownLinks(input.knownLinks),
-    minMembers:boundedInteger(input.minMembers,700,18_000,700),
+    minMembers:DISCOVERY_MIN_MEMBERS,
     now,
   });
   return {previews:preview.previews,batch:{extracted:records.length,added:preview.previews.length,duplicates:preview.duplicates}};
@@ -256,13 +257,13 @@ export async function confirmLocalDiscoveryPreview(
         RETURNING version`).bind(runId,now,existingCandidate.id,userId).first<{version:number}>();
       if(attached)existingCandidate.version=Number(attached.version);
     }
-    return handoffConfirmedLocalCandidate(db,userId,existingCandidate.id,Number(existingCandidate.version),now,input.preflight,activeRun?.min_members??boundedInteger(input.minMembers,700,18_000,700));
+    return handoffConfirmedLocalCandidate(db,userId,existingCandidate.id,Number(existingCandidate.version),now,input.preflight,DISCOVERY_MIN_MEMBERS);
   }
 
   const sources=cleanSources(input.sources);
   const name=cleanChatName(typeof input.name==='string'?input.name:'')||suggestedChatName(parsed);
   const topicMatch='match' as const;
-  const minMembers=boundedInteger(input.minMembers,700,18_000,700);
+  const minMembers=DISCOVERY_MIN_MEMBERS;
   const evaluated=evaluateDiscoveryCandidate({
     chatType:'unknown',memberCount:null,topicMatch,canWrite:null,adsPolicy:'unknown',
     activityState:'unknown',membershipState:'not_checked',inspectionState:'not_checked',
@@ -318,7 +319,7 @@ export async function importViberDiscoveryPreviews(
     if(preview.platform!=='viber'||preview.decision==='rejected'||isHardNoise(preview)){skipped++;continue;}
     try{
       const result=await confirmLocalDiscoveryPreview(db,userId,{
-        platform:'viber',link:preview.link,name:preview.name,sources:preview.sources,minMembers:700,
+        platform:'viber',link:preview.link,name:preview.name,sources:preview.sources,minMembers:DISCOVERY_MIN_MEMBERS,
       },now);
       if(result.existing)existing++;else imported++;
     }catch(error){
@@ -534,9 +535,6 @@ function sourceIdentity(source:DiscoverySource){
   return [source.kind,source.sourceUrl,source.query,source.seedLabel,source.seedKind].join('|').slice(0,1800);
 }
 function boundedText(value:unknown,max:number){return typeof value==='string'?value.trim().slice(0,max):'';}
-function boundedInteger(value:unknown,min:number,max:number,fallback:number){
-  const number=Number(value);return Number.isSafeInteger(number)&&number>=min&&number<=max?number:fallback;
-}
 function isTelegramUrl(value:string){
   try{const url=new URL(value);return url.protocol==='https:'&&['t.me','telegram.me','telegram.dog'].includes(url.hostname.toLowerCase().replace(/^www\./,''));}
   catch{return false;}

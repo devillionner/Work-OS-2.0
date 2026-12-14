@@ -69,7 +69,7 @@ export function DiscoveryPanel({
   // null = no operator override yet: the field follows the current/paused run's own goal. Set only by the
   // operator editing the field, and cleared once a fresh run actually starts with it (see below).
   const [goalOverride, setGoalOverride] = useState<number | null>(null);
-  const minMembers = 700;
+  const minMembers = 300;
   const [filter, setFilter] = useState<DecisionFilter>('active');
   const [loading, setLoading] = useState(false);
   const [importingId, setImportingId] = useState<string | null>(null);
@@ -504,7 +504,7 @@ export function DiscoveryPanel({
           <h3 className="m-0 flex items-center gap-1 text-[15px] font-medium">{autonomousRunning ? 'Пошук працює' : 'Новий запуск'}{autonomousRunning ? <Hint label="Пояснення: пошук працює">Можна закрити панель чи вкладку й запустити з телефона — пошук іде, поки runner на ПК підключений.</Hint> : null}</h3>
           {runnerConnected === false ? <p className="m-0 mt-1 flex items-center gap-2 text-xs text-ink-2"><i aria-hidden="true" className="size-1.5 rounded-full bg-hot" />Runner офлайн — пошук продовжиться, щойно він підключиться. Підключення — в «Налаштування → Сервіс».</p> : null}
         </div>
-        <label htmlFor="discovery-goal" className="flex flex-col gap-1.5 text-xs font-medium text-ink-2"><span className="flex items-center gap-1">Цільових чатів<Hint label="Що вважаємо цільовим чатом">WhatsApp-група (не спільнота) на 700–18 000 учасників з українською аудиторією, де можна писати. Реклама й активність не враховуються. Церкви, парафії, молитовні групи — нецільові. Джерела — лише публічні Telegram-групи: ті, де вже є твої акаунти, і відкриті для вступу; закриті (за запитом) пропускаються, у Telegram-групи runner не вступає.</Hint></span>
+        <label htmlFor="discovery-goal" className="flex flex-col gap-1.5 text-xs font-medium text-ink-2"><span className="flex items-center gap-1">Цільових чатів<Hint label="Що вважаємо цільовим чатом">WhatsApp-група (не спільнота) на 300–18 000 учасників з українською аудиторією, де можна писати. Реклама й активність не враховуються. Церкви, парафії, молитовні групи — нецільові. Джерела — лише публічні Telegram-групи: ті, де вже є твої акаунти, і відкриті для вступу; закриті (за запитом) пропускаються, у Telegram-групи runner не вступає.</Hint></span>
           <Input id="discovery-goal" type="number" min={1} max={100} value={autonomousRunning ? displayedGoal : goal} disabled={telegramBusy || autonomousRunning} onChange={(event) => setGoalOverride(clampNumber(event.target.value, 1, 100, 50))} />
         </label>
         {autonomousRunning || pausing
@@ -582,7 +582,7 @@ export function DiscoveryPanel({
                   <div className="flex flex-col gap-3 rounded-inner border border-line bg-glass p-3">
                     <p className="m-0 flex items-center gap-2 text-sm font-medium"><CheckCircle2 aria-hidden="true" strokeWidth={1.5} className="size-4 text-ink-2" />Ручна кваліфікація</p>
                     <div className="grid gap-2 sm:grid-cols-2">
-                      <label className="flex flex-col gap-1 text-xs font-medium text-ink-2">Учасники<Input type="number" min={0} max={10_000_000} value={manualDraft.memberCount} onChange={(event) => setManualDraft({ ...manualDraft, memberCount: event.target.value })} placeholder="700–18000" /></label>
+                      <label className="flex flex-col gap-1 text-xs font-medium text-ink-2">Учасники<Input type="number" min={0} max={10_000_000} value={manualDraft.memberCount} onChange={(event) => setManualDraft({ ...manualDraft, memberCount: event.target.value })} placeholder="300–18000" /></label>
                       <label className="flex flex-col gap-1 text-xs font-medium text-ink-2">Активність<Select value={manualDraft.activityState} onChange={(event) => setManualDraft({ ...manualDraft, activityState: event.target.value as ManualInspectionDraft['activityState'] })}><option value="unknown">Невідомо</option><option value="active">Активний</option><option value="dead">Неактивний</option></Select></label>
                       <label className="flex flex-col gap-1 text-xs font-medium text-ink-2">Писати можуть учасники<Select value={manualDraft.canWrite} onChange={(event) => setManualDraft({ ...manualDraft, canWrite: event.target.value as ManualInspectionDraft['canWrite'] })}><option value="unknown">Невідомо</option><option value="yes">Так</option><option value="no">Ні</option></Select></label>
                       <label className="flex flex-col gap-1 text-xs font-medium text-ink-2">Оголошення<Select value={manualDraft.adsPolicy} onChange={(event) => setManualDraft({ ...manualDraft, adsPolicy: event.target.value as ManualInspectionDraft['adsPolicy'] })}><option value="unknown">Невідомо</option><option value="operator_confirmed">Дозволені</option><option value="forbidden">Заборонені</option></Select></label>
@@ -663,7 +663,7 @@ type CriterionItem = { label: string; value: string; state: 'ok' | 'warn' | 'bad
 
 function candidateCriteria(candidate: DiscoveryCandidate): CriterionItem[] {
   const count = candidate.memberCount;
-  const memberOk = count !== null && count >= 700 && count <= 18_000;
+  const memberOk = count !== null && count >= 300 && count <= 18_000;
   // Communities are not targets; ad rules and activity are not criteria (operator decision 2026-10-02).
   const chatTypeOk = candidate.chatType === 'group';
   return [
@@ -781,7 +781,7 @@ function reasonLabel(value: string) {
     topic_mismatch: 'тематика не підходить',
     cannot_write: 'писати не можна',
     ads_forbidden: 'оголошення заборонені',
-    too_few_members: 'менше 700 учасників',
+    too_few_members: 'менше 300 учасників',
     too_many_members: 'понад 18 000 учасників',
     invalid_invite: 'посилання недійсне або прострочене',
     inactive_chat: 'чат неактивний',

@@ -3,6 +3,7 @@ import { changeChatSnooze } from '../chats/snooze.ts';
 import { readChatState, type ChatState } from '../chats/state.ts';
 import { transitionChat } from '../chats/transitions.ts';
 import {
+  DISCOVERY_MIN_MEMBERS,
   DiscoveryError,
   evaluateDiscoveryCandidate,
   inferDiscoveryTopicMatch,
@@ -11,7 +12,7 @@ import {
   type DiscoveryDecision,
 } from './domain.ts';
 
-const MIN_TARGET_MEMBERS = 700;
+const MIN_TARGET_MEMBERS = DISCOVERY_MIN_MEMBERS;
 const CHAT_TYPES = ['unknown','group','community','channel','contact','bot'] as const;
 const ADS_POLICIES = ['unknown','allowed','inferred_allowed','operator_confirmed','forbidden'] as const;
 const ACTIVITY_STATES = ['unknown','active','dead'] as const;

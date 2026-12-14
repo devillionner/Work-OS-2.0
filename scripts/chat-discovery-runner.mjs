@@ -33,6 +33,10 @@ import { canaryText, canaryTitle, createHealth, helpFor, NAMES as PLATFORM_NAMES
 import { collectFingerprint, runCanary, snapshotBrowserTab } from './autopost-canary.mjs';
 import { collectReadiness } from './platform/runner-readiness.mjs';
 
+// Поріг учасників цільового чату — та сама цифра, що DISCOVERY_MIN_MEMBERS у lib/chat-discovery/domain.ts (300 з 2026-12-14).
+const DISCOVERY_MIN_MEMBERS=300;
+// Telegram-групи, менші за це, автопошук не відкриває (див. крок пошуку).
+const TELEGRAM_MIN_SCAN_MEMBERS=300;
 const baseUrl=(process.env.WORK_OS_URL||'').replace(/\/$/,'');
 const whatsappCdp=(process.env.WORK_OS_WHATSAPP_CDP||'').replace(/\/$/,'');
 let token=await resolveExecutorToken();
@@ -494,11 +498,11 @@ function canAdvanceDiscoverySource(){
 
 function evaluateLocalPreflight(task,result){
   const reasons=[];
-  const minMembers=Math.max(700,Number(task.minMembers)||700);
+  const minMembers=DISCOVERY_MIN_MEMBERS;
   const maxMembers=18000;
   const topic=result.topicMatch||'unknown';
   if(result.membershipState!=='joined')reasons.push(result.reason==='approval_required'?'approval_required':'join_not_confirmed');
-  // Target: a WhatsApp group (not a community) of 700–18,000 members with a Ukrainian audience where the
+  // Target: a WhatsApp group (not a community) of 300–18,000 members with a Ukrainian audience where the
   // account can write. Ad rules and recent activity are not criteria (operator decision 2026-10-02).
   if(result.chatType==='community')reasons.push('community_not_supported');
   else if(result.chatType!=='group')reasons.push(result.chatType?'not_discussion_group':'unknown_chat_type');
@@ -677,7 +681,7 @@ async function processLocalPreflight(task){
   // approvalRequired is screened against member-count/topic/community below like any other candidate —
   // only once those pass does the join attempt run, which sends the request instead of giving up
   // immediately (operator decision 2026-10-05): see qualifyLocalResult's membershipState 'pending' case.
-  const minMembers=Math.max(700,Number(task.minMembers)||700);
+  const minMembers=DISCOVERY_MIN_MEMBERS;
   const reasons=[];
   if(Number.isFinite(pre.memberCount)&&pre.memberCount<minMembers)reasons.push('too_few_members');
   if(Number.isFinite(pre.memberCount)&&pre.memberCount>18000)reasons.push('too_many_members');
@@ -846,7 +850,13 @@ async function crawlTelegramGroupStep(step,local,onGroupSource=null,onProgress=n
           return outcome;
         }
       }
-      groups=found.groups.filter(group=>!groupRecentlyScanned(scanned,group.username)).slice(0,SEARCH_GROUPS_PER_STEP);
+      // Малі Telegram-групи майже не містять запрошень (журнал 13–14.12: до 100 учасників — 4 посилання на 253 групи,
+      // 100–299 — 7 на 116, 1000+ — 227 на 511), а кожна коштує ~18 с. Кількість учасників видно вже в пошуку.
+      const small=found.groups.filter(group=>Number.isFinite(group.memberCount)&&group.memberCount<TELEGRAM_MIN_SCAN_MEMBERS).length;
+      if(small)console.log(`Telegram: ${small} group(s) under ${TELEGRAM_MIN_SCAN_MEMBERS} members skipped without opening.`);
+      groups=found.groups
+        .filter(group=>!(Number.isFinite(group.memberCount)&&group.memberCount<TELEGRAM_MIN_SCAN_MEMBERS))
+        .filter(group=>!groupRecentlyScanned(scanned,group.username)).slice(0,SEARCH_GROUPS_PER_STEP);
     }else{
       groups=(step.groups||[]).filter(group=>!groupRecentlyScanned(scanned,group.username));
     }

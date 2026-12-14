@@ -241,6 +241,10 @@ export async function archiveDiscoveryCandidateForOperator(
   };
 }
 
+// Поріг учасників цільового чату (рішення власника 2026-12-14: 300 замість 700 — група WhatsApp вміщує лише 1024,
+// і поріг 700 відсіював майже всі живі групи). Runner має свою копію числа в scripts/*.mjs.
+export const DISCOVERY_MIN_MEMBERS = 300;
+
 export function evaluateDiscoveryCandidate(input: {
   chatType?: DiscoveryCandidate['chatType'];
   memberCount?: number | null;
@@ -252,7 +256,7 @@ export function evaluateDiscoveryCandidate(input: {
   linkState?: DiscoveryCandidate['linkState'];
   membershipState?: DiscoveryCandidate['membershipState'];
   inspectionState?: DiscoveryCandidate['inspectionState'];
-}, minMembers = 700, maxMembers = 18_000): { decision: DiscoveryDecision; reasonCodes: string[] } {
+}, minMembers = DISCOVERY_MIN_MEMBERS, maxMembers = 18_000): { decision: DiscoveryDecision; reasonCodes: string[] } {
   if (input.linkState === 'invalid') return { decision: 'unavailable', reasonCodes: ['invalid_invite'] };
   if (input.accessState === 'unavailable') return { decision: 'unavailable', reasonCodes: ['access_unavailable'] };
   if (input.chatType === 'channel' || input.chatType === 'contact' || input.chatType === 'bot') return { decision: 'rejected', reasonCodes: ['not_discussion_group'] };
@@ -265,7 +269,7 @@ export function evaluateDiscoveryCandidate(input: {
   if (input.memberCount !== null && input.memberCount !== undefined && Number.isFinite(input.memberCount) && input.memberCount > maxMembers) reasons.push('too_many_members');
   if (reasons.length) return { decision: 'rejected', reasonCodes: reasons };
 
-  // Target: a discussion group of 700–18,000 members with a Ukrainian audience where the account can write.
+  // Target: a discussion group of 300–18,000 members (300 since 2026-12-14, operator decision; was 700) with a Ukrainian audience where the account can write.
   // Ad rules and recent activity are not criteria (operator decision 2026-10-02).
   const required = [
     [input.chatType === 'group', 'unknown_chat_type'],

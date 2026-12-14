@@ -42,6 +42,7 @@ import {
 } from '../lib/messenger-automation.ts';
 import { readDiscoveryExecutorQueue, completeDiscoveryExternalLeave } from '../lib/chat-discovery/executor.ts';
 import { applyDiscoveryInspection } from '../lib/chat-discovery/inspection.ts';
+import { DISCOVERY_MIN_MEMBERS } from '../lib/chat-discovery/domain.ts';
 import { importViberDiscoveryPreviews, previewTelegramDiscoveryText, readDiscoveryTelegramGroupSources } from '../lib/chat-discovery/local-preview.ts';
 import chatDiscoverySeeds from '../lib/chat-discovery/seeds.ts';
 import {
@@ -1387,7 +1388,7 @@ export class OwnerChannel {
       };
       if (!source.text || !source.sourceUrl) continue;
       try {
-        const preview = await previewTelegramDiscoveryText(this.env.DB, userId, { ...source, knownLinks, minMembers: 700, withViber: true }, Math.floor(now / 1000));
+        const preview = await previewTelegramDiscoveryText(this.env.DB, userId, { ...source, knownLinks, minMembers: DISCOVERY_MIN_MEMBERS, withViber: true }, Math.floor(now / 1000));
         for (const item of preview.previews) knownLinks.push(item.link);
         // ROADMAP 1e: Viber links skip the runner check entirely. They go straight to Viber «Для приєднання» as
         // untriaged chats (D1 writes by unique link key); only WhatsApp invites are queued for the runner.

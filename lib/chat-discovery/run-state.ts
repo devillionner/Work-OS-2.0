@@ -5,6 +5,7 @@
 // other device could see or start it. These are the same rules as pure functions, so the DO, the UI and
 // the tests share one implementation. Nothing here touches D1: results stay unwritten until the operator
 // presses «Підтвердити» / «Архівувати всі» (operator decision 2026-10-02).
+import { DISCOVERY_MIN_MEMBERS } from './domain.ts';
 import type { LocalDiscoveryPreview } from './local-preview.ts';
 import { resetDiscoveryRetryCheckpoint } from './retry-state.ts';
 
@@ -238,7 +239,7 @@ export function candidateTask(candidate: RunCandidate, runId: string): RunTask {
     name: String(candidate.name || 'WhatsApp candidate'),
     link,
     topicMatch: candidate.topicMatch || 'unknown',
-    minMembers: 700,
+    minMembers: DISCOVERY_MIN_MEMBERS,
     expectedTarget: { name: 'WhatsApp · ' + (link.split('/').filter(Boolean).at(-1)?.split('?')[0] || ''), link },
   };
 }
@@ -510,7 +511,7 @@ export function updateSourceFeedback(feedback: SourceFeedback, events: SourceFee
     let saturatedUntil = Number(current.saturatedUntil) || 0;
     if (event.decision) {
       const reasons = event.reasonCodes || [];
-      const viable = Number.isFinite(event.memberCount) && Number(event.memberCount) >= 700 && Number(event.memberCount) <= 18000 && event.canWrite !== false;
+      const viable = Number.isFinite(event.memberCount) && Number(event.memberCount) >= DISCOVERY_MIN_MEMBERS && Number(event.memberCount) <= 18000 && event.canWrite !== false;
       delta = event.decision === 'target' ? 80
         : reasons.includes('too_few_members') || reasons.includes('cannot_write') ? -20
           : reasons.includes('invalid_whatsapp_link') ? -12
