@@ -20,7 +20,8 @@ import {
   sendWhatsappAutopostViaCdp,
   checkWhatsappWaitingInviteViaCdp,
   toWhatsAppWebInviteUrl,
-  joinCommunitySubgroupViaCdp, listUnjoinedSubgroupsViaCdp, querySubgroupSizesViaCdp, subgroupNameLooksNonTarget } from './whatsapp-web-cdp.mjs';
+  joinCommunitySubgroupViaCdp, listUnjoinedSubgroupsViaCdp, querySubgroupSizesViaCdp, subgroupNameLooksNonTarget,
+  requestCommunitySubgroupViaCdp, checkCommunitySubgroupRequestsViaCdp } from './whatsapp-web-cdp.mjs';
 import { JOINED_GROUPS_PER_STEP, recordDiscoverySourceOutcome, hydrateDiscoverySourceFeedback, telegramGroupDiscoveryPlan, telegramGroupSource } from './chat-discovery-source-crawl.mjs';
 import { TELEGRAM_PARALLEL_TABS, knownTelegramPeer, openTelegramWebSessions, rememberTelegramPeer, restoreTelegramPeerDirectory, restoreTelegramResolveBudget, scanTelegramGroupForInvites, searchTelegramPublicGroups, setTelegramChatListPeers, telegramChatListAge, telegramChatListGroups, telegramPeerDirectorySnapshot, telegramResolveBudgetSnapshot } from './telegram-web-cdp.mjs';
 import { MAX_REVISIT_GROUPS, isGroupScanDue, parseScanMemory, productiveGroupsDue, rememberScannedGroups } from './telegram-group-memory.mjs';
@@ -1219,9 +1220,13 @@ setInterval(()=>{
 // У ~50 спільнотах власника ~265 невступлених підгруп; розмір видно без вступу. Раз на добу — список і розміри (порціями по 30),
 // потім по одній: відкрита, від 300, назва не нецільова → вступ (рахується в ліміт 30/год) → посилання-запрошення, якщо WhatsApp
 // дає його учаснику → у Work OS як звичайне запрошення (далі — звичайна перевірка). Без посилання чи замала / писати не можна — вихід.
+// Коли відкриті скінчились — заявки в підгрупи зі схваленням адміна (той самий ліміт); раз на 30 хв runner дивиться,
+// чи заявку схвалили, і схвалену веде далі як відкриту; заявку старшу за 7 днів більше не перевіряє.
 const waSubgroupsFile=join(dirname(statusFile),'wa-subgroups.json');
 const WA_SUBGROUPS_EVERY_MS=2*60_000;
 const WA_SUBGROUPS_RELIST_MS=24*60*60_000;
+const WA_SUBGROUP_REQUEST_CHECK_MS=30*60_000;
+const WA_SUBGROUP_REQUEST_TTL_MS=7*24*60*60_000;
 // Та сама ознака, що в Work OS (isLikelyUkrainianCommunity): без неї запрошення там відкинеться, і вступ пропаде марно.
 function looksUkrainianName(value){
   const text=String(value||'').toLocaleLowerCase('uk-UA').normalize('NFKC');
@@ -1240,6 +1245,7 @@ async function handleWaSubgroupsTask(task){
   if(!waSubgroupsDue()||task.runId!==runControl.runId)return;
   const state=readWaSubgroups();
   state.at=Date.now();
+  if(await checkWaSubgroupRequests(task,state)){writeStateFile(waSubgroupsFile,state);return;}
   if(!state.listedAt||Date.now()-state.listedAt>WA_SUBGROUPS_RELIST_MS){
     const listed=await listUnjoinedSubgroupsViaCdp({cdpBaseUrl:whatsappCdp});
     if(listed.kind!=='result'||!Array.isArray(listed.value)){writeStateFile(waSubgroupsFile,state);console.warn(`WhatsApp subgroups: list failed (${listed.reason||'?'}).`);return;}
@@ -1260,41 +1266,81 @@ async function handleWaSubgroupsTask(task){
     }
     return;
   }
-  const next=state.items.find(item=>{
+  // Спершу відкриті (вступ одразу), потім зі схваленням адміна (заявка). Підгрупи, куди власник сам подав заявку
+  // (item.requested), не чіпаються: після схвалення runner міг би з них вийти.
+  const fitsForJoin=item=>{
     const info=state.sizes[item.id]||{};
-    return !state.done[item.id]&&!info.approval&&!item.approval&&Number(info.size)>=DISCOVERY_MIN_MEMBERS
+    return !state.done[item.id]&&!item.requested&&Number(info.size)>=DISCOVERY_MIN_MEMBERS
       &&!subgroupNameLooksNonTarget(`${info.subject||item.subject} ${item.parentSubject}`)
       &&looksUkrainianName(`${info.subject||item.subject} ${item.parentSubject}`);
-  });
+  };
+  const needsApproval=item=>Boolean(state.sizes[item.id]?.approval||item.approval);
+  const next=state.items.find(item=>fitsForJoin(item)&&!needsApproval(item))||state.items.find(item=>fitsForJoin(item)&&needsApproval(item));
   if(!next){writeStateFile(waSubgroupsFile,state);return;}
   if(discoveryJoinWaitMs()>0){writeStateFile(waSubgroupsFile,state);return;}
   const title=state.sizes[next.id]?.subject||next.subject;
-  setStatus('working',`Автопошук: вступ у підгрупу «${title}» (спільнота «${next.parentSubject}»)`);
+  const request=needsApproval(next);
+  setStatus('working',`Автопошук: ${request?'заявка в підгрупу':'вступ у підгрупу'} «${title}» (спільнота «${next.parentSubject}»)`);
+  // Заявка рахується в ліміт вступів так само, як вступ (30 на годину).
   noteDiscoveryJoin('subgroup:'+next.id);
-  const joined=await joinCommunitySubgroupViaCdp(next,{cdpBaseUrl:whatsappCdp});
+  const joined=request?await requestCommunitySubgroupViaCdp(next,{cdpBaseUrl:whatsappCdp}):await joinCommunitySubgroupViaCdp(next,{cdpBaseUrl:whatsappCdp});
   const value=joined.kind==='result'?joined.value||{}:{status:joined.reason||'failed'};
   if(/rate.?overlimit|\b429\b|too.?many|rate.?limit/i.test(JSON.stringify(value)))pauseDiscoveryJoins(DISCOVERY_JOIN_WINDOW_MS,'WhatsApp limited subgroup joins');
   let result=value.status;
-  if(value.status==='joined'){
-    const fits=Number(value.size)>=DISCOVERY_MIN_MEMBERS&&value.canWrite;
-    if(fits&&value.code&&lastSourceStep){
-      result='sent';
-      const link='https://chat.whatsapp.com/'+value.code;
-      sendLive(liveWs,{type:'source_result',process:'discovery_run',runId:task.runId,partial:true,
-        batch:{nextCursor:lastSourceStep.cursor,searched:0,done:false,totalTasks:lastSourceStep.total},scannedGroups:[],
-        sources:[{sourceUrl:'https://web.whatsapp.com/#'+encodeURIComponent(value.gid||next.id),sourceTitle:`Спільнота «${next.parentSubject||'WhatsApp'}»`.slice(0,180),
-          query:'Підгрупи спільнот WhatsApp',seedLabel:String(next.parentSubject||title).slice(0,180),context:`${value.subject||title} · спільнота «${next.parentSubject}»`.slice(0,700),
-          text:`${value.subject||title} (${value.size} учасників, підгрупа спільноти «${next.parentSubject}»)\n${link}`}]});
-      noteDiscoveryProgress(String(task.runId),(p)=>({sources:p.sources+1,active:true}));
-    }else{
-      result=!fits?(value.canWrite?'too_small':'cannot_write'):'no_invite_link';
-      const left=await leaveWhatsappGroupViaRuntime(value.gid||next.id,{cdpBaseUrl:whatsappCdp}).catch(()=>({kind:'blocked'}));
-      if(left.kind!=='result')result+='+leave_failed';
-    }
-  }
-  state.done[next.id]={at:Date.now(),result,size:value.size||0};
+  if(value.status==='joined')result=(value.unexpectedMode?'open_':'')+await finishJoinedSubgroup(task,next,title,value);
+  state.done[next.id]=value.status==='requested'
+    ?{at:Date.now(),result:'requested',size:Number(state.sizes[next.id]?.size)||0,parent:next.parent,parentSubject:next.parentSubject,subject:title}
+    :{at:Date.now(),result,size:value.size||0};
   writeStateFile(waSubgroupsFile,state);
-  console.log(`WhatsApp subgroup «${title}» (${value.size??state.sizes[next.id]?.size} members): ${result}${value.code?'':value.codeError?' ('+value.codeError+')':''}.`);
+  console.log(`WhatsApp subgroup «${title}» (${value.size??state.sizes[next.id]?.size} members): ${result}${value.code?'':value.codeError?' ('+value.codeError+')':''}${value.status==='unexpected_mode'?` (approval mode ${value.approvalMode})`:''}.`);
+}
+
+// Після вступу (відкрита підгрупа, схвалена заявка чи сервер впустив без заявки): підходить і є посилання — у Work OS як
+// запрошення, інакше вихід. Повертає підсумок для state.done.
+async function finishJoinedSubgroup(task,item,title,value){
+  const fits=Number(value.size)>=DISCOVERY_MIN_MEMBERS&&value.canWrite;
+  if(fits&&value.code&&lastSourceStep){
+    const link='https://chat.whatsapp.com/'+value.code;
+    sendLive(liveWs,{type:'source_result',process:'discovery_run',runId:task.runId,partial:true,
+      batch:{nextCursor:lastSourceStep.cursor,searched:0,done:false,totalTasks:lastSourceStep.total},scannedGroups:[],
+      sources:[{sourceUrl:'https://web.whatsapp.com/#'+encodeURIComponent(value.gid||item.id),sourceTitle:`Спільнота «${item.parentSubject||'WhatsApp'}»`.slice(0,180),
+        query:'Підгрупи спільнот WhatsApp',seedLabel:String(item.parentSubject||title).slice(0,180),context:`${value.subject||title} · спільнота «${item.parentSubject}»`.slice(0,700),
+        text:`${value.subject||title} (${value.size} учасників, підгрупа спільноти «${item.parentSubject}»)\n${link}`}]});
+    noteDiscoveryProgress(String(task.runId),(p)=>({sources:p.sources+1,active:true}));
+    return 'sent';
+  }
+  let result=!fits?(value.canWrite?'too_small':'cannot_write'):'no_invite_link';
+  const left=await leaveWhatsappGroupViaRuntime(value.gid||item.id,{cdpBaseUrl:whatsappCdp}).catch(()=>({kind:'blocked'}));
+  if(left.kind!=='result')result+='+leave_failed';
+  return result;
+}
+
+// Заявки в підгрупи: раз на 30 хв — чи адмін уже схвалив. Схвалена → далі як відкрита (finishJoinedSubgroup).
+// Заявка старша за 7 днів більше не перевіряється. Повертає true, якщо перевірка відбулась (крок витрачено).
+async function checkWaSubgroupRequests(task,state){
+  const now=Date.now();
+  const requested=Object.entries(state.done).filter(([,entry])=>entry?.result==='requested');
+  for(const [id,entry] of requested){
+    if(now-Number(entry.at)>WA_SUBGROUP_REQUEST_TTL_MS)state.done[id]={...entry,result:'request_expired',checkedAt:now};
+  }
+  const pending=requested.filter(([id])=>state.done[id].result==='requested');
+  if(!pending.length||now-(Number(state.requestsCheckedAt)||0)<WA_SUBGROUP_REQUEST_CHECK_MS)return false;
+  state.requestsCheckedAt=now;
+  const checked=await checkCommunitySubgroupRequestsViaCdp(pending.map(([id])=>({id})),{cdpBaseUrl:whatsappCdp});
+  if(checked.kind!=='result'||!Array.isArray(checked.value)){console.warn(`WhatsApp subgroup requests: check failed (${checked.reason||'?'}).`);return true;}
+  const counts={};
+  for(const row of checked.value){
+    const entry=state.done[row.id];
+    if(!entry)continue;
+    counts[row.status]=(counts[row.status]||0)+1;
+    if(row.status!=='approved'){state.done[row.id]={...entry,lastCheck:row.status,checkedAt:now};continue;}
+    const item={id:row.id,parent:entry.parent,parentSubject:entry.parentSubject||'',subject:entry.subject||''};
+    const result=await finishJoinedSubgroup(task,item,entry.subject||row.subject||row.id,row);
+    state.done[row.id]={...entry,result:'approved_'+result,size:row.size||entry.size||0,approvedAt:now};
+    console.log(`WhatsApp subgroup request approved «${row.subject||entry.subject}» (${row.size} members): ${result}${row.code?'':row.codeError?' ('+row.codeError+')':''}.`);
+  }
+  console.log(`WhatsApp subgroup requests checked: ${JSON.stringify(counts)}.`);
+  return true;
 }
 
 async function handleFacebookSourceTask(task){

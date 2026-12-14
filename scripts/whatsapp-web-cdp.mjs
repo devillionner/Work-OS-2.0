@@ -2590,6 +2590,75 @@ export async function joinCommunitySubgroupViaCdp({ id, parent }, { cdpBaseUrl }
   })()`);
 }
 
+// Те саме, що joinCommunitySubgroupViaCdp робить після вступу: свіжі метадані, розмір, чи можна писати, посилання учаснику.
+// Вставляється у вирази requestCommunitySubgroupViaCdp і checkCommunitySubgroupRequestsViaCdp.
+const SUBGROUP_MEMBER_INFO_JS = `async function subgroupMemberInfo(s){
+  const GM=window.require('WAWebGroupMetadataCollection');
+  try{const Q=window.require('WAWebGroupQueryJob');if(Q.queryAndUpdateGroupMetadataById)await Promise.race([Q.queryAndUpdateGroupMetadataById({id:s}),new Promise(r=>setTimeout(r,4000))]);}catch{}
+  const meta=GM.get(s);
+  if(!meta)return {status:'membership_not_confirmed'};
+  const size=Number(meta.size||meta.participants?.length||0);
+  const admin=Boolean(meta.participants?.iAmAdmin?.());
+  const canWrite=!meta.announce||admin;
+  let code='',codeError='';
+  try{const r=await window.require('WAWebMexFetchGroupInviteCodeJob').fetchMexGroupInviteCode(s);code=String(r?.code||r||'');}
+  catch(e){codeError=String(e?.status||e?.message||e).slice(0,40);}
+  return {status:'joined',gid:String(s._serialized||s),size,canWrite,subject:String(meta.subject||'').slice(0,180),code:/^[A-Za-z0-9]{10,}$/.test(code)?code:'',codeError};
+}`;
+
+/**
+ * Заявка на вступ у підгрупу спільноти зі схваленням адміна. Успіх — {status:'requested'}.
+ * Якщо сервер замість заявки одразу впустив (UnexpectedJoinSubgroupResponse з membershipApprovalMode=false: режим схвалення
+ * вимкнули після переліку), вступ уже відбувся — повертається {status:'joined',unexpectedMode:'joined_without_request',…}
+ * з тими самими полями, що й joinCommunitySubgroupViaCdp, а рішення (лишитись чи вийти) приймає runner.
+ */
+export async function requestCommunitySubgroupViaCdp({ id, parent }, { cdpBaseUrl } = {}) {
+  return evaluateInWhatsapp(cdpBaseUrl, `(async()=>{
+    ${SUBGROUP_MEMBER_INFO_JS}
+    const W=window.require('WAWebWidFactory'),J=window.require('WAWebGroupJoinSubgroupJob'),T=window.require('WAWebGroupType');
+    const GM=window.require('WAWebGroupMetadataCollection');
+    const p=W.createWid(${JSON.stringify(String(parent))}),s=W.createWid(${JSON.stringify(String(id))});
+    try{await J.joinSubgroup({groupType:T.GroupType.LINKED_SUBGROUP,parentGroupId:p,subgroupId:s,request:true});}
+    catch(e){
+      if(e?.name==='UnexpectedJoinSubgroupResponse'){
+        if(e.membershipApprovalMode===true)return {status:'unexpected_mode',approvalMode:true};
+        for(let i=0;i<24&&!GM.get(s);i++)await new Promise(r=>setTimeout(r,500));
+        if(!GM.get(s))return {status:'unexpected_mode',approvalMode:false,detail:'membership_not_confirmed'};
+        return {...await subgroupMemberInfo(s),unexpectedMode:'joined_without_request'};
+      }
+      return {status:'request_failed',code:String(e?.status||e?.name||e?.message||e).slice(0,80)};
+    }
+    return {status:'requested'};
+  })()`);
+}
+
+/**
+ * Перевірка поданих заявок (лише читання, крім запиту метаданих і посилання для вже схвалених): власник уже учасник —
+ * {id,status:'approved',…поля вступу} (учасник, але метаданих немає — 'member_unconfirmed'); заявка ще висить — 'pending';
+ * підгрупа серед невступлених без заявки — 'not_pending' (відхилили чи відкликали — або локальний стан ще не оновився);
+ * ні там, ні там — 'unknown'.
+ */
+export async function checkCommunitySubgroupRequestsViaCdp(items, { cdpBaseUrl } = {}) {
+  const batch = (Array.isArray(items) ? items : []).slice(0, 20).map((item) => String(item.id || '')).filter(Boolean);
+  return evaluateInWhatsapp(cdpBaseUrl, `(async()=>{
+    ${SUBGROUP_MEMBER_INFO_JS}
+    const W=window.require('WAWebWidFactory'),GM=window.require('WAWebGroupMetadataCollection');
+    const U=window.require('WAWebUnjoinedSubgroupMetadataCollection'),chats=window.require('WAWebCollections').Chat;
+    const out=[];
+    for(const id of ${JSON.stringify(batch)}){
+      try{
+        const s=W.createWid(id);
+        const meta=GM.get(s),chat=chats.get(s),unjoined=U.get(s);
+        // Учасники групи можуть бути ще не завантажені: тоді ознака — чат, у який можна писати, і підгрупи вже немає серед невступлених.
+        const member=Boolean(meta?.participants?.iAmMember?.())||Boolean(chat&&!chat.isReadOnly&&!unjoined);
+        if(member){const info=await subgroupMemberInfo(s);out.push({id,...info,status:info.status==='joined'?'approved':'member_unconfirmed'});continue;}
+        out.push({id,status:unjoined?(unjoined.membershipApprovalRequest?'pending':'not_pending'):'unknown'});
+      }catch(e){out.push({id,status:'error',error:String(e?.status||e?.message||e).slice(0,60)});}
+    }
+    return out;
+  })()`);
+}
+
 /** Назва підгрупи явно нецільова (спам, релігія, екскурсії, чужа аудиторія) — не витрачати на неї вступ. */
 export function subgroupNameLooksNonTarget(name) {
   const text = String(name || '');
