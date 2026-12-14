@@ -554,7 +554,7 @@ async function completeLocalPreflight(task,payload){
   recordDiscoverySourceOutcome(task.sources,final.decision,final.reasonCodes,final.result);
   if(task.runId)noteDiscoveryProgress(String(task.runId),(p)=>({checked:p.checked+1,targets:p.targets+(final.decision==='target'?1:0),
     joined:p.joined+(final.result?.membershipState==='joined'&&final.decision==='target'?1:0),active:true}));
-  console.log('Discovery outcome '+JSON.stringify({candidateId:task.candidateId,name:final.result?.observedName||task.name,
+  console.log('Discovery outcome '+JSON.stringify({candidateId:task.candidateId,name:final.result?.observedName||task.name,members:Number.isFinite(final.result?.memberCount)?final.result.memberCount:null,
     decision:final.decision,reasons:final.reasonCodes,attempts:checkpoint.attempts,durationMs:final.durationMs,
     stageMs:{...final.stageMs,persistMs}}));
   return 'local_task';
