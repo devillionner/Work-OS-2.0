@@ -10,6 +10,7 @@ import readline from 'node:readline/promises';
 import {
   inspectWhatsappTaskViaCdp,
   readWhatsappHomeHealthViaCdp,
+  readOwnGroupInvitesViaCdp,
   resetWhatsappPageViaCdp,
   queryWhatsappInviteViaCdp,
   joinWhatsappInviteViaRuntime,
@@ -699,6 +700,16 @@ async function processLocalPreflight(task){
     expectedTarget:{...task.expectedTarget,name:pre.observedName||task.name}};
   // Do not perform a second join after a timeout if WhatsApp may have accepted it.
   if(!await localRunStillActive(task))return 'local_wait';
+  // Ліміт вступів на добу (Київ), рішення власника 2026-12-14: не більше 30, щоб WhatsApp не заблокував номер. Рахується
+  // кожна спроба вступу; після ліміту перевірки кандидатів чекають до півночі, а перегляд Telegram-груп іде далі.
+  if(discoveryJoinsToday()>=DISCOVERY_JOIN_DAILY_LIMIT){
+    const until=nextKyivMidnightMs();
+    console.log(`WhatsApp: daily join limit ${DISCOVERY_JOIN_DAILY_LIMIT} reached — candidate checks wait until Kyiv midnight.`);
+    setStatus('working',`Автопошук: на сьогодні вже ${DISCOVERY_JOIN_DAILY_LIMIT} вступів у WhatsApp — перевірки продовжаться після півночі, групи Telegram переглядаються далі`);
+    releaseRunCandidate(task,until,until);
+    return 'local_task';
+  }
+  noteDiscoveryJoin();
   let joined;
   const joinStartedAt=Date.now();
   try{joined=await joinWhatsappInviteViaRuntime(task,{cdpBaseUrl:whatsappCdp,timeoutMs:15000});}
@@ -750,6 +761,22 @@ function resolveRunSourcePlan(runId){
   return localSourcePlan;
 }
 
+const DISCOVERY_JOIN_DAILY_LIMIT=30;
+const discoveryJoinsFile=join(dirname(statusFile),'discovery-joins.json');
+const kyivDay=at=>new Date(at).toLocaleDateString('en-CA',{timeZone:'Europe/Kyiv'});
+function discoveryJoinsToday(){
+  try{const stored=JSON.parse(readFileSync(discoveryJoinsFile,'utf8'));return stored.day===kyivDay(Date.now())?Number(stored.count)||0:0;}
+  catch{return 0;}
+}
+function noteDiscoveryJoin(){
+  writeStateFile(discoveryJoinsFile,{day:kyivDay(Date.now()),count:discoveryJoinsToday()+1});
+}
+function nextKyivMidnightMs(){
+  const today=kyivDay(Date.now());
+  let at=Date.now();
+  while(kyivDay(at)===today)at+=10*60_000;
+  return at+5*60_000;
+}
 const scannedGroupsFile=join(dirname(statusFile),'telegram-scanned-groups.json');
 function writeStateFile(path,value){
   try{
@@ -1050,6 +1077,49 @@ function sendSourceResult(job,batch,sources=[],scannedGroups=[]){
   sendLive(liveWs,{type:'source_result',process:'discovery_run',runId:job.runId,batch,sources,scannedGroups});
 }
 
+// Запрошення з власних груп WhatsApp (рішення власника 2026-12-14: «читай»). Не частіше ніж раз на 3 год, лише те, що
+// WhatsApp Web уже має в пам'яті: чати не відкриваються й не позначаються прочитаними. У Work OS іде тільки група, де є
+// ще не надіслане посилання; решту (дублікати, малі групи) відсіює та сама перевірка, що й для Telegram.
+const ownGroupInvitesFile=join(dirname(statusFile),'whatsapp-own-group-invites.json');
+const OWN_GROUP_HARVEST_MS=3*60*60_000;
+async function harvestOwnWhatsappGroupInvites(job,cursor,total){
+  let stored={at:0,codes:[]};
+  try{stored={...stored,...JSON.parse(readFileSync(ownGroupInvitesFile,'utf8'))};}catch{}
+  if(Date.now()-Number(stored.at||0)<OWN_GROUP_HARVEST_MS)return;
+  const read=await readOwnGroupInvitesViaCdp({cdpBaseUrl:whatsappCdp}).catch(()=>({kind:'blocked',reason:'cdp_unavailable'}));
+  if(read.kind!=='result'){
+    console.warn('WhatsApp own groups: invites not read ('+read.reason+'), next try in 30 min.');
+    writeStateFile(ownGroupInvitesFile,{...stored,at:Date.now()-OWN_GROUP_HARVEST_MS+30*60_000});
+    return;
+  }
+  const known=new Set((stored.codes||[]).map(String));
+  const sources=[];
+  for(const group of read.groups){
+    const text=group.texts.join('\n\n');
+    const codes=[...text.matchAll(/chat\.whatsapp\.com\/(?:invite\/)?([A-Za-z0-9]{18,24})/g)].map(match=>match[1]);
+    const fresh=codes.filter(code=>!known.has(code));
+    if(!fresh.length)continue;
+    for(const code of fresh)known.add(code);
+    const title=String(group.title||'').trim()||'Група WhatsApp';
+    sources.push({
+      sourceUrl:'https://web.whatsapp.com/#'+String(group.id).replace(/@g\.us$/,''),
+      sourceTitle:title.slice(0,180),
+      query:('WhatsApp · '+title).slice(0,500),
+      seedLabel:title.slice(0,180),
+      context:title.slice(0,180),
+      text:text.slice(0,45000),
+    });
+  }
+  writeStateFile(ownGroupInvitesFile,{at:Date.now(),codes:[...known].slice(-5000)});
+  console.log('WhatsApp own groups: '+read.groups.length+' group(s) with invites in memory, '+sources.length+' with new links sent to Work OS.');
+  if(!sources.length)return;
+  for(let index=0;index<sources.length;index+=10){
+    sendLive(liveWs,{type:'source_result',process:'discovery_run',runId:job.runId,partial:true,
+      batch:{nextCursor:cursor,searched:0,done:false,totalTasks:total},sources:sources.slice(index,index+10),scannedGroups:[]});
+  }
+  noteDiscoveryProgress(String(job.runId),(p)=>({sources:p.sources+sources.length,active:true}));
+}
+
 async function handleRunSourceStep(job){
   if(!runControl.active||runControl.runId!==job.runId)return;
   hydrateDiscoverySourceFeedback(job.feedback||{});
@@ -1062,6 +1132,8 @@ async function handleRunSourceStep(job){
     return;
   }
   if(cursor>=plan.length){sendSourceResult(job,{nextCursor:cursor,searched:0,done:true,totalTasks:plan.length});return;}
+  await harvestOwnWhatsappGroupInvites(job,cursor,plan.length);
+  if(!runControl.active||runControl.runId!==job.runId)return;
   const step=plan[cursor];
   setStatus('working',step.kind==='search'?`Telegram: шукаємо групи «${step.query}»`:'Telegram: перевіряємо приєднані групи');
   const stepLabel=step.kind==='search'?`Шукаємо «${step.query}»`:'Перевіряємо вступлені групи';

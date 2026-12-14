@@ -54,7 +54,7 @@ export async function previewTelegramDiscoveryText(
   // Viber links ride along since ROADMAP 1e (2026-12-11): the same gate as extractInviteRecords for both platforms.
   const platforms:DiscoveryPlatform[]=input.withViber===true?['whatsapp','viber']:['whatsapp'];
   const containsInvite=(input.withViber===true?/chat\.whatsapp\.com|invite\.viber\.com|chats\.viber\.com|vb\.me/iu:/chat\.whatsapp\.com/iu).test(normalized);
-  if(containsInvite&&(!sourceTitle||!isTelegramUrl(sourceUrl))){
+  if(containsInvite&&(!sourceTitle||!isScanSourceUrl(sourceUrl))){
     throw new DiscoveryError('Для Telegram-скану із запрошеннями потрібні назва чату та коректне посилання на Telegram-джерело.');
   }
   // 'telegram_scanned' (not 'telegram_global'): sourceTitle here is the real title of the Telegram
@@ -563,6 +563,12 @@ function sourceIdentity(source:DiscoverySource){
   return [source.kind,source.sourceUrl,source.query,source.seedLabel,source.seedKind].join('|').slice(0,1800);
 }
 function boundedText(value:unknown,max:number){return typeof value==='string'?value.trim().slice(0,max):'';}
+// Джерело скану: група Telegram або (з 2026-12-14) власна група WhatsApp, з якої runner лише читає запрошення.
+function isScanSourceUrl(value:string){
+  if(isTelegramUrl(value))return true;
+  try{const url=new URL(value);return url.protocol==='https:'&&url.hostname.toLowerCase()==='web.whatsapp.com';}
+  catch{return false;}
+}
 function isTelegramUrl(value:string){
   try{const url=new URL(value);return url.protocol==='https:'&&['t.me','telegram.me','telegram.dog'].includes(url.hostname.toLowerCase().replace(/^www\./,''));}
   catch{return false;}

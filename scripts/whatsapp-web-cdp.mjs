@@ -1437,6 +1437,47 @@ export async function readWhatsappHomeHealthViaCdp({cdpBaseUrl}={}) {
   }finally{client.close();}
 }
 
+/**
+ * Запрошення WhatsApp із груп власника — лише читання (рішення власника 2026-12-14). Береться тільки те, що WhatsApp Web
+ * уже тримає в пам'яті вкладки: жоден чат не відкривається, нічого не позначається прочитаним і нічого не надсилається.
+ * Повертає по одному запису на групу: назва, ідентифікатор і тексти повідомлень із посиланнями chat.whatsapp.com.
+ */
+export async function readOwnGroupInvitesViaCdp({cdpBaseUrl}={}) {
+  if(!cdpBaseUrl)return {kind:'blocked',reason:'cdp_not_configured'};
+  const base=normalizeLocalCdpBaseUrl(cdpBaseUrl);
+  if(!base)return {kind:'blocked',reason:'cdp_not_local'};
+  const page=await findOrCreateWhatsappPage(base);
+  if(!isLocalCdpWebSocketUrl(page.webSocketDebuggerUrl))return {kind:'blocked',reason:'cdp_websocket_not_local'};
+  const client=await createWhatsappPageClient(page);
+  try{
+    await client.send('Runtime.enable');
+    const response=await client.send('Runtime.evaluate',{returnByValue:true,expression:`(()=>{
+      const collections=window.require?.('WAWebCollections');
+      if(!collections?.Msg||!collections?.Chat)return {ok:false};
+      const list=value=>typeof value?.getModelsArray==='function'?value.getModelsArray():(value?.models||[]);
+      const re=/chat\\.whatsapp\\.com\\/(?:invite\\/)?[A-Za-z0-9]{18,24}/;
+      const groups=new Map();
+      for(const message of list(collections.Msg)){
+        const remote=String(message?.id?.remote?._serialized||message?.id?.remote||'');
+        if(!remote.endsWith('@g.us'))continue;
+        const text=[message.body,message.caption,message.matchedText].filter(value=>typeof value==='string').join('\\n');
+        if(!re.test(text))continue;
+        let group=groups.get(remote);
+        if(!group){
+          const chat=collections.Chat.get?.(remote);
+          group={id:remote,title:String(chat?.formattedTitle||chat?.name||chat?.groupMetadata?.subject||'').slice(0,180),texts:[]};
+          groups.set(remote,group);
+        }
+        if(group.texts.length<40)group.texts.push(text.slice(0,1500));
+      }
+      return {ok:true,groups:[...groups.values()]};
+    })()`}).catch(()=>null);
+    const value=response?.result?.value;
+    if(!value?.ok)return {kind:'blocked',reason:'whatsapp_store_unavailable'};
+    return {kind:'result',groups:Array.isArray(value.groups)?value.groups:[]};
+  }finally{client.close();}
+}
+
 export async function resetWhatsappPageViaCdp({cdpBaseUrl}={}) {
   if(!cdpBaseUrl)return {kind:'blocked',reason:'cdp_not_configured'};
   const base=normalizeLocalCdpBaseUrl(cdpBaseUrl);
