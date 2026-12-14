@@ -242,6 +242,23 @@ export class TelegramWebSession {
     return true;
   }
 
+  // Вікно помилки Telegram («Something went wrong — This channel is private», після спроби відкрити приватну групу) лягає поверх
+  // усього й не дає ввести пошук: 14.12 о 05:30 партія двічі стала на «telegram_search_unavailable». Закривається лише кнопкою
+  // OK і лише вікно з заголовком помилки, де немає тексту про FloodWait (той має побачити floodVisible).
+  async dismissErrorDialogs() {
+    let closed = 0;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const clicked = await this.click(`[...document.querySelectorAll('.modal-dialog')].filter(d=>{const t=(d.innerText||'').trim();
+        return /^(Something went wrong|Щось пішло не так|Что-то пошло не так)/iu.test(t)&&!/(wait|зачекайте|подождите|too many|забагато|слишком много)/iu.test(t);})
+        .map(d=>[...d.querySelectorAll('button')].find(b=>/^\\s*(OK|ОК)\\s*$/iu.test(b.innerText||'')))
+        .find(Boolean)`);
+      if (!clicked) break;
+      closed += 1;
+      await this.wait(500);
+    }
+    return closed;
+  }
+
   async floodVisible() {
     const text = await this.evaluate(`[...document.querySelectorAll('.Notification, .Notification-container, [class*="Notification"], .modal-dialog')]
       .map(el=>el.innerText||'').join('\\n').slice(0,2000)`);
@@ -251,6 +268,7 @@ export class TelegramWebSession {
   async typeGlobalSearch(query, { expand = true } = {}) {
     // Only the degraded single-tab fallback needs the foreground; an emulated-focus tab searches in place.
     // Opening a forum group replaces the global search with its topic list; close that panel first.
+    if (await this.dismissErrorDialogs()) console.log('Telegram: error dialog closed with OK before searching.');
     for (let attempt = 0; attempt < 3; attempt++) {
       const hidden = await this.evaluate(`Boolean(document.getElementById('telegram-search-input')?.closest('.SearchInput--hidden'))`);
       if (!hidden) break;
