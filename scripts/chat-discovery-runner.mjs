@@ -21,7 +21,7 @@ import {
   checkWhatsappWaitingInviteViaCdp,
   toWhatsAppWebInviteUrl,
   joinCommunitySubgroupViaCdp, joinCommunityViaInviteCdp, listCommunitySubgroupsViaCdp, listUnjoinedSubgroupsViaCdp, querySubgroupSizesViaCdp,
-  subgroupNameLooksNonTarget, requestCommunitySubgroupViaCdp, checkCommunitySubgroupRequestsViaCdp } from './whatsapp-web-cdp.mjs';
+  subgroupNameLooksNonTarget, requestCommunitySubgroupViaCdp, readOwnGroupDescriptionsViaCdp, checkCommunitySubgroupRequestsViaCdp } from './whatsapp-web-cdp.mjs';
 import { JOINED_GROUPS_PER_STEP, recordDiscoverySourceOutcome, hydrateDiscoverySourceFeedback, telegramGroupDiscoveryPlan, telegramGroupSource } from './chat-discovery-source-crawl.mjs';
 import { TELEGRAM_PARALLEL_TABS, knownTelegramPeer, openTelegramWebSessions, rememberTelegramPeer, restoreTelegramPeerDirectory, restoreTelegramResolveBudget, scanTelegramGroupForInvites, searchTelegramPublicGroups, setTelegramChatListPeers, telegramChatListAge, telegramChatListGroups, telegramPeerDirectorySnapshot, telegramResolveBudgetSnapshot } from './telegram-web-cdp.mjs';
 import { MAX_REVISIT_GROUPS, isGroupScanDue, parseScanMemory, productiveGroupsDue, rememberScannedGroups } from './telegram-group-memory.mjs';
@@ -1422,6 +1422,24 @@ async function handleWaSubgroupsTask(task){
   const state=readWaSubgroups();
   state.at=Date.now();
   if(await checkWaSubgroupRequests(task,state)){writeStateFile(waSubgroupsFile,state);return;}
+  // Описи груп власника з посиланнями (72 із 400 станом на 15.12): раз на добу — у Work OS; змінений опис — ще раз.
+  if(Date.now()-(Number(state.ownDescAt)||0)>WA_SUBGROUPS_RELIST_MS&&lastSourceStep&&liveOpen()){
+    const read=await readOwnGroupDescriptionsViaCdp({cdpBaseUrl:whatsappCdp});
+    if(read.kind==='result'&&Array.isArray(read.value)){
+      const seen=state.ownDescSeen||{};
+      const fresh=read.value.filter(g=>seen[g.id]!==g.desc.length+':'+g.desc.slice(0,40));
+      const sources=fresh.map(g=>({sourceUrl:'https://web.whatsapp.com/#'+encodeURIComponent(g.id),sourceTitle:`WhatsApp · ${g.title}`.slice(0,180),
+        query:'WhatsApp · описи груп',seedLabel:g.title,context:g.title,text:`${g.title} (${g.size} учасників)\n${g.desc}`.slice(0,4000)}));
+      for(let i=0;i<sources.length;i+=10)sendLive(liveWs,{type:'source_result',process:'discovery_run',runId:task.runId,partial:true,
+        batch:{nextCursor:lastSourceStep.cursor,searched:0,done:false,totalTasks:lastSourceStep.total},scannedGroups:[],sources:sources.slice(i,i+10)});
+      for(const g of read.value)seen[g.id]=g.desc.length+':'+g.desc.slice(0,40);
+      state.ownDescSeen=seen;state.ownDescAt=Date.now();
+      if(sources.length)noteDiscoveryProgress(String(task.runId),(p)=>({sources:p.sources+sources.length,active:true}));
+      console.log(`WhatsApp own group descriptions: ${read.value.length} with links, ${sources.length} new/changed sent to Work OS.`);
+      writeStateFile(waSubgroupsFile,state);
+      return;
+    }
+  }
   // Список до 3.24.130 без parentEvidence — перечитати (розміри зберігаються).
   if(!state.listedAt||Date.now()-state.listedAt>WA_SUBGROUPS_RELIST_MS||(state.items.length&&!state.items.some(item=>'parentEvidence' in item))){
     const listed=await listUnjoinedSubgroupsViaCdp({cdpBaseUrl:whatsappCdp});

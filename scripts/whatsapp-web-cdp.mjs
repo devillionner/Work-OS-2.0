@@ -2770,3 +2770,19 @@ export function subgroupNameLooksNonTarget(name) {
   const text = String(name || '');
   return spamPattern.test(text) || nonTargetGroupPattern.test(text) || foreignAudiencePattern.test(text);
 }
+
+/** Описи груп, де власник учасник, з посиланнями WhatsApp/Viber (лише читання колекцій, без мережі). */
+export async function readOwnGroupDescriptionsViaCdp({ cdpBaseUrl } = {}) {
+  return evaluateInWhatsapp(cdpBaseUrl, `(()=>{
+    const chats=window.require('WAWebCollections').Chat;
+    const out=[];
+    for(const c of chats.getModelsArray?chats.getModelsArray():[]){
+      const id=String(c.id?._serialized||'');
+      if(!id.endsWith('@g.us'))continue;
+      const desc=String(c.groupMetadata?.desc||'');
+      if(!/chat\\.whatsapp\\.com\\/|invite\\.viber\\.com|chats\\.viber\\.com/i.test(desc))continue;
+      out.push({id,title:String(c.formattedTitle||c.groupMetadata?.subject||'').slice(0,180),size:Number(c.groupMetadata?.size)||0,desc:desc.slice(0,3000)});
+    }
+    return out;
+  })()`);
+}
