@@ -57,5 +57,5 @@ export async function loadTelegramGroups(storage: RunStorage): Promise<TelegramG
 }
 
 export async function saveTelegramGroups(storage: RunStorage, groups: TelegramGroupSource[]): Promise<void> {
-  await storage.put(GROUPS_KEY, groups.slice(0, 3000));
+  await storage.put(GROUPS_KEY, groups.slice(0, 5000));
 }

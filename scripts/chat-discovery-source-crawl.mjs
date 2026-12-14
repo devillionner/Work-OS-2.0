@@ -241,12 +241,9 @@ export function telegramGroupDiscoveryPlan(seed,joinedGroups=[]){
   for(let index=0;index<joined.length;index+=JOINED_GROUPS_PER_STEP){
     joinedSteps.push({kind:'joined',groups:joined.slice(index,index+JOINED_GROUPS_PER_STEP)});
   }
-  const steps=[];
-  for(let index=0;index<Math.max(searches.length,joinedSteps.length);index++){
-    if(searches[index])steps.push(searches[index]);
-    if(joinedSteps[index])steps.push(joinedSteps[index]);
-  }
-  return steps;
+  // Спершу групи власника (вступлені, чати Work OS, «Відібрані» з його таблицею), потім пошук за містами: у групах власника
+  // запрошення трапляються вдвічі частіше (журнал 13–14.12: 27 зі 139 проти ≈10 % у знайдених пошуком).
+  return [...joinedSteps,...searches];
 }
 
 // Source text for the Work OS preview: one entry per scanned Telegram group that posted WhatsApp invites.

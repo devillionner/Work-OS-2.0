@@ -1,8 +1,9 @@
-export const APP_VERSION = '3.24.96';
+export const APP_VERSION = '3.24.97';
 export const APP_RELEASE_DATE = '2026-12-14';
 
 // User-facing copy only. Keep each note short and plain; technical details belong in docs and commits.
 export const APP_CHANGES = [
+  '«Знайти чати» спершу переглядає твої Telegram-групи — з Work OS і списків «Відібрані» (там і твоя таблиця), а вже потім шукає за містами: у твоїх групах запрошення трапляються вдвічі частіше.',
   'Автопошук не зупиняється через вікно Telegram «Something went wrong» після приватної групи: runner закриває його кнопкою OK і шукає далі.',
   '«Знайти чати» бере групи від 300 учасників (було від 700): група WhatsApp вміщує лише 1024, тож живих груп стає помітно більше.',
   'Автопошук не відкриває Telegram-групи менше 300 учасників — у них майже не буває запрошень, а партія йде приблизно на третину швидше.',

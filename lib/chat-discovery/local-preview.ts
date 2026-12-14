@@ -198,20 +198,48 @@ async function localOutcomeStatements(
 
 // Telegram groups that any of the owner's Telegram accounts already joined: Discovery searches their
 // messages for WhatsApp invites. Read once when a run starts (never polled), bounded by the LIMIT.
+// Групи Telegram, які автопошук переглядає на запрошення (без вступу), у порядку цінності:
+// 1) уже вступлені акаунтами власника; 2) решта Telegram-чатів Work OS (власник сам їх зібрав; архівні — лише якщо
+// чат існує); 3) списки «Відібрані» (там і таблиця власника). Журнал 13–14.12: у групах зі списку власника запрошення
+// були в 19 % переглянутих, у групах із пошуку за містами — удвічі рідше. Читається один раз на старт партії:
+// ≈ кількість Telegram-чатів власника (індекс chats_user_platform_status_idx) + рядки списків (діапазон первинного ключа).
+const SELECTED_SETTING_PREFIX='telegram_selected_chats_v1';
+export const DISCOVERY_TELEGRAM_GROUPS_MAX=5000;
 export async function readDiscoveryTelegramGroupSources(db:D1Database,userId:string){
-  const rows=await db.prepare(`SELECT name,link FROM chats
-    WHERE user_id=?1 AND platform='telegram' AND workflow_status IN ('waiting','ready') AND joined_at IS NOT NULL
-    LIMIT 3000`).bind(userId).all<{name:string;link:string}>();
+  const [chatRows,listRows]=await Promise.all([
+    db.prepare(`SELECT name,link,workflow_status,joined_at,archive_reason FROM chats
+      WHERE user_id=?1 AND platform='telegram' LIMIT 6000`).bind(userId)
+      .all<{name:string;link:string;workflow_status:string;joined_at:number|null;archive_reason:string|null}>(),
+    db.prepare(`SELECT value_json FROM user_settings
+      WHERE user_id=?1 AND setting_key>=?2 AND setting_key<?3 LIMIT 13`).bind(userId,SELECTED_SETTING_PREFIX,SELECTED_SETTING_PREFIX+';')
+      .all<{value_json:string}>(),
+  ]);
+  const missing=/(missing|не існує|not exist)/iu;
+  const joined:Array<{name:string;link:string}>=[];
+  const own:Array<{name:string;link:string}>=[];
+  for(const row of chatRows.results||[]){
+    const item={name:String(row.name||''),link:String(row.link||'')};
+    if(['waiting','ready'].includes(row.workflow_status)&&row.joined_at!==null)joined.push(item);
+    else if(row.workflow_status!=='archived'||!missing.test(String(row.archive_reason||'')))own.push(item);
+  }
+  const selected:Array<{name:string;link:string}>=[];
+  for(const row of listRows.results||[]){
+    try{
+      const stored=JSON.parse(row.value_json) as {items?:Array<{link?:unknown;title?:unknown}>};
+      for(const item of Array.isArray(stored?.items)?stored.items:[])selected.push({name:String(item?.title||''),link:String(item?.link||'')});
+    }catch{/* зіпсований рядок списку не зупиняє автопошук */}
+  }
   const groups:Array<{name:string;link:string}>=[];
   const seen=new Set<string>();
-  for(const row of rows.results||[]){
-    const link=String(row.link||'').trim();
+  for(const row of [...joined,...own,...selected]){
+    const link=row.link.trim();
     const key=link.toLowerCase();
-    if(!link||seen.has(key))continue;
+    if(!link||seen.has(key)||!/^https:\/\/t\.me\/[A-Za-z0-9_]{4,}$/u.test(link))continue;
     seen.add(key);
-    groups.push({name:cleanChatName(String(row.name||'')).slice(0,180),link:link.slice(0,300)});
+    groups.push({name:cleanChatName(row.name).slice(0,60),link:link.slice(0,120)});
+    if(groups.length>=DISCOVERY_TELEGRAM_GROUPS_MAX)break;
   }
-  return {groups};
+  return {groups,joined:joined.length};
 }
 
 export async function confirmLocalDiscoveryPreview(

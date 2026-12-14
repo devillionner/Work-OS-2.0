@@ -746,7 +746,7 @@ function resolveRunSourcePlan(runId){
   const revisit=resolveRevisitGroups(runId);
   localSourcePlan=[...revisitSteps(revisit),...telegramGroupDiscoveryPlan(runPlan.seedData,runPlan.telegramGroups||[])];
   localSourcePlanRunId=runId;
-  console.log(`Discovery source plan received from Work OS: ${localSourcePlan.length} Telegram steps, ${(runPlan.telegramGroups||[]).length} joined Telegram chats, ${revisit.length} groups revisited for new invites.`);
+  console.log(`Discovery source plan received from Work OS: ${localSourcePlan.length} Telegram steps, ${(runPlan.telegramGroups||[]).length} owner Telegram groups, ${revisit.length} groups revisited for new invites.`);
   return localSourcePlan;
 }
 
