@@ -25,6 +25,7 @@ import { JOINED_GROUPS_PER_STEP, recordDiscoverySourceOutcome, hydrateDiscoveryS
 import { TELEGRAM_PARALLEL_TABS, knownTelegramPeer, openTelegramWebSessions, rememberTelegramPeer, restoreTelegramPeerDirectory, restoreTelegramResolveBudget, scanTelegramGroupForInvites, searchTelegramPublicGroups, setTelegramChatListPeers, telegramChatListAge, telegramPeerDirectorySnapshot, telegramResolveBudgetSnapshot } from './telegram-web-cdp.mjs';
 import { MAX_REVISIT_GROUPS, isGroupScanDue, parseScanMemory, productiveGroupsDue, rememberScannedGroups } from './telegram-group-memory.mjs';
 import { VIBER_ENV_REASON_TEXT, cancelViberTask, runViberAndroid, viberActiveTask, viberPayloadFromTask } from './viber-android.mjs';
+import { searchFacebookPostsForInvites } from './facebook-discovery-cdp.mjs';
 import { readTelegramIdentityViaCdp, reloadTelegramTabViaCdp, sendTelegramAutopostViaCdp } from './telegram-autopost-cdp.mjs';
 import { estimateBackup, executeBackup, formatBytes } from './runner-transfer.mjs';
 import { readInstalledPackage, updateFromSite } from './runner-update.mjs';
@@ -1158,6 +1159,66 @@ async function harvestOwnWhatsappGroupInvites(job,cursor,total){
   noteDiscoveryProgress(String(job.runId),(p)=>({sources:p.sources+sources.length,active:true}));
 }
 
+// Джерело «Facebook» (рішення власника 2026-12-14): раз на 10 хв один запит про місто з таблиці (найбільші міста першими), лише
+// читання дописів. Окрема задача черги за таймером — не чекає кроку Telegram (той може стояти годинами через ліміт посилань).
+// Знайдене йде в Work OS тим самим partial source_result, що й групи WhatsApp власника (курсор кроку Telegram не змінюється).
+let lastSourceStep=null;
+const facebookStateFile=join(dirname(statusFile),'facebook-discovery.json');
+const FACEBOOK_EVERY_MS=10*60_000;
+// Живий розбір 14.12: «chat.whatsapp.com Мюнхен» — 4 запрошення з 4 дописів, «Українці Мюнхен whatsapp» — 1 з 17, «група вайбер українці Варшава» — 0.
+const FACEBOOK_QUERY_TEMPLATES=['chat.whatsapp.com {place}','chat.whatsapp.com українці {place}','invite.viber.com {place}'];
+function facebookQueries(seedData){
+  const cities=[...(seedData?.cities||[])].filter(city=>String(city?.uk||city?.name||'').trim())
+    .sort((a,b)=>Number(b.population||0)-Number(a.population||0));
+  const places=[...new Set(cities.map(city=>String(city.uk||city.name).trim()))];
+  const queries=[];
+  for(const template of FACEBOOK_QUERY_TEMPLATES)for(const place of places)queries.push({query:template.replace('{place}',place),place});
+  return queries;
+}
+function readFacebookState(){try{return {cursor:0,at:0,until:0,...JSON.parse(readFileSync(facebookStateFile,'utf8'))};}catch{return {cursor:0,at:0,until:0};}}
+const FACEBOOK_BLOCK_MS={facebook_not_authenticated:60*60_000,facebook_checkpoint:24*60*60_000};
+function facebookDue(){
+  if(!runControl.active||!runPlan||runPlan.runId!==runControl.runId||!lastSourceStep||lastSourceStep.runId!==runControl.runId)return false;
+  const state=readFacebookState();
+  return Date.now()>=Math.max(Number(state.until)||0,(Number(state.at)||0)+FACEBOOK_EVERY_MS);
+}
+setInterval(()=>{
+  if(!facebookDue()||incomingTaskQueue.some(item=>item.taskProcess==='discovery_facebook'))return;
+  if(liveWs&&liveWs.readyState===WebSocket.OPEN)enqueueTask(liveWs,'discovery_facebook',{runId:runControl.runId});
+},60_000).unref?.();
+async function handleFacebookSourceTask(task){
+  if(!facebookDue()||task.runId!==runControl.runId)return;
+  const state=readFacebookState();
+  const queries=facebookQueries(runPlan.seedData);
+  if(!queries.length)return;
+  const index=(Number(state.cursor)||0)%queries.length;
+  const {query,place}=queries[index];
+  setStatus('working',`Автопошук: Facebook «${query}»`);
+  const found=await searchFacebookPostsForInvites({cdpBaseUrl:whatsappCdp,query});
+  if(found.kind!=='result'){
+    const waitMs=FACEBOOK_BLOCK_MS[found.reason]||30*60_000;
+    writeStateFile(facebookStateFile,{...state,at:Date.now(),until:Date.now()+waitMs,reason:found.reason});
+    console.warn(`Facebook source: ${found.reason}${found.detail?' ('+found.detail+')':''}, next try at ${clockText(Date.now()+waitMs)}.`);
+    return;
+  }
+  writeStateFile(facebookStateFile,{cursor:index+1,at:Date.now(),until:0,reason:''});
+  console.log(`Facebook source «${query}»: ${found.posts} post(s), ${found.invites.length} invite link(s).`);
+  if(!found.invites.length||!lastSourceStep)return;
+  const sources=found.invites.map(invite=>({
+    sourceUrl:invite.url||('https://www.facebook.com/search/posts/?q='+encodeURIComponent(query)),
+    sourceTitle:('Facebook · '+query).slice(0,180),
+    query:('Facebook · '+query).slice(0,500),
+    seedLabel:String(place).slice(0,180),
+    context:String(place).slice(0,180),
+    text:(invite.text+'\n'+invite.link).slice(0,45000),
+  }));
+  for(let start=0;start<sources.length;start+=10){
+    sendLive(liveWs,{type:'source_result',process:'discovery_run',runId:task.runId,partial:true,
+      batch:{nextCursor:lastSourceStep.cursor,searched:0,done:false,totalTasks:lastSourceStep.total},sources:sources.slice(start,start+10),scannedGroups:[]});
+  }
+  noteDiscoveryProgress(String(task.runId),(p)=>({sources:p.sources+sources.length,active:true}));
+}
+
 // Відкладений крок Telegram (див. handleRunSourceStep): час повтору — у файлі, сам повтор — таймер, що повертає крок у чергу.
 const telegramHoldFile=join(dirname(statusFile),'telegram-discovery-hold.json');
 let telegramRetryTimer=null;
@@ -1197,6 +1258,7 @@ async function handleRunSourceStep(job){
     return;
   }
   if(cursor>=plan.length){sendSourceResult(job,{nextCursor:cursor,searched:0,done:true,totalTasks:plan.length});return;}
+  lastSourceStep={runId:job.runId,cursor,total:plan.length};
   await harvestOwnWhatsappGroupInvites(job,cursor,plan.length);
   if(!runControl.active||runControl.runId!==job.runId)return;
   const step=plan[cursor];
@@ -2042,6 +2104,7 @@ async function pumpTaskQueue(){
       if(next.taskProcess==='discovery')return handleDiscoveryTask(next.ws,next.task);
       if(next.taskProcess==='discovery_run_task')return handleRunCandidateTask(next.task);
       if(next.taskProcess==='discovery_run_source')return handleRunSourceStep(next.task);
+      if(next.taskProcess==='discovery_facebook')return handleFacebookSourceTask(next.task);
     });
   }catch(error){
     console.error(`Live channel task handler (${next.taskProcess}) failed: ${error instanceof Error?error.message:String(error)}`);
