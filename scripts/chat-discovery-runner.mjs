@@ -1323,7 +1323,9 @@ async function harvestOwnWhatsappGroupInvites(job,cursor,total){
 // Знайдене йде в Work OS тим самим partial source_result, що й групи WhatsApp власника (курсор кроку Telegram не змінюється).
 let lastSourceStep=null;
 const facebookStateFile=join(dirname(statusFile),'facebook-discovery.json');
-const FACEBOOK_EVERY_MS=5*60_000;
+// 3 хв (було 5): 51 запит за ніч 14→15.12 дав 101 посилання, найбільше — пошук усередині великих груп «Українці в …». Перевірка
+// Facebook (checkpoint) і далі ставить джерело на паузу на добу.
+const FACEBOOK_EVERY_MS=3*60_000;
 // Для кожного міста: свіжі дописи «chat.whatsapp.com {місто}», потім пошук груп «Українці {місто}» і пошук усередині 4 найбільших
 // публічних груп (від 5 тис.) за «chat.whatsapp.com» та «invite.viber.com» (замір 14.12: Прага — 8 публічних груп 100–357 тис.).
 const FACEBOOK_GROUPS_PER_PLACE=4;
