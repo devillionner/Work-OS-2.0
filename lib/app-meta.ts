@@ -1,8 +1,9 @@
-export const APP_VERSION = '3.24.112';
+export const APP_VERSION = '3.24.113';
 export const APP_RELEASE_DATE = '2026-12-14';
 
 // User-facing copy only. Keep each note short and plain; technical details belong in docs and commits.
 export const APP_CHANGES = [
+  'Автопост Telegram відкриває чати зі списку чатів акаунта за номером: ліміт Telegram на посилання більше не зупиняє публікацію; назва чату, як і раніше, звіряється перед відправкою.',
   'Автопошук відкриває твої Telegram-групи зі списку чатів за їхнім номером: без посилань, тож ліміт Telegram не витрачається і не заважає автопосту.',
   'Коли Telegram обмежує автопошук, runner чекає повтору, не займаючи чергу: автопост Telegram, Viber і WhatsApp ідуть далі, оновлення ставиться одразу.',
   'Групи про екскурсії й тури «Знайти чати» відсіює сам: вони не для твоїх оголошень.',

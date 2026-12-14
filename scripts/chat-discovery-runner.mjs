@@ -22,7 +22,7 @@ import {
   toWhatsAppWebInviteUrl,
 } from './whatsapp-web-cdp.mjs';
 import { JOINED_GROUPS_PER_STEP, recordDiscoverySourceOutcome, hydrateDiscoverySourceFeedback, telegramGroupDiscoveryPlan, telegramGroupSource } from './chat-discovery-source-crawl.mjs';
-import { TELEGRAM_PARALLEL_TABS, openTelegramWebSessions, restoreTelegramPeerDirectory, restoreTelegramResolveBudget, scanTelegramGroupForInvites, searchTelegramPublicGroups, setTelegramChatListPeers, telegramChatListAge, telegramPeerDirectorySnapshot, telegramResolveBudgetSnapshot } from './telegram-web-cdp.mjs';
+import { TELEGRAM_PARALLEL_TABS, knownTelegramPeer, openTelegramWebSessions, rememberTelegramPeer, restoreTelegramPeerDirectory, restoreTelegramResolveBudget, scanTelegramGroupForInvites, searchTelegramPublicGroups, setTelegramChatListPeers, telegramChatListAge, telegramPeerDirectorySnapshot, telegramResolveBudgetSnapshot } from './telegram-web-cdp.mjs';
 import { MAX_REVISIT_GROUPS, isGroupScanDue, parseScanMemory, productiveGroupsDue, rememberScannedGroups } from './telegram-group-memory.mjs';
 import { VIBER_ENV_REASON_TEXT, cancelViberTask, runViberAndroid, viberActiveTask, viberPayloadFromTask } from './viber-android.mjs';
 import { readTelegramIdentityViaCdp, reloadTelegramTabViaCdp, sendTelegramAutopostViaCdp } from './telegram-autopost-cdp.mjs';
@@ -1750,7 +1750,8 @@ async function handleTelegramAutopostTask(ws,job){
   const onStep=createStepReporter(job,'Telegram');
   onStep('start',job.mode==='verify'?'починаю перевірку':job.mode==='scan'?'шукаю гілки':'починаю');
   let automated;
-  try{automated=await sendTelegramAutopostViaCdp(job,{cdpBaseUrl:whatsappCdp,shouldAbort:()=>cancelledAutopostJobs.has(job.jobId),onStep,verifyOnly:job.mode==='verify',scanOnly:job.mode==='scan',sinceEpoch:job.verify?.sinceEpoch});}
+  try{automated=await sendTelegramAutopostViaCdp(job,{cdpBaseUrl:whatsappCdp,shouldAbort:()=>cancelledAutopostJobs.has(job.jobId),onStep,
+    peerFor:username=>knownTelegramPeer(username,job.target?.expectedName||''),onPeer:(username,peerId)=>{rememberTelegramPeer(username,peerId);saveTelegramPeerDirectory();},verifyOnly:job.mode==='verify',scanOnly:job.mode==='scan',sinceEpoch:job.verify?.sinceEpoch});}
   catch(error){
     console.warn(`Telegram autopost CDP unavailable; no callback sent: ${error instanceof Error?error.message:String(error)}`);
     pauseTelegramAutopost(ws,job,Date.now()+TELEGRAM_ENV_PAUSE_MS,error?.code==='focus_emulation_unavailable'?'focus_emulation_unavailable':'cdp_unavailable');

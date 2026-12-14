@@ -608,7 +608,7 @@ export async function readTelegramIdentityViaCdp({ cdpBaseUrl } = {}) {
  * Повертає { kind:'result', result } після підтвердженої відправки або { kind:'blocked', reason, ... }; `scan` (форум чи ні й список
  * гілок із позначкою «закрита») повертається в обох випадках, коли чат вдалося відкрити.
  */
-export async function sendTelegramAutopostViaCdp(task, { cdpBaseUrl, shouldAbort = () => false, onStep = () => {}, verifyOnly = false, scanOnly = false, checkOnly = false, anyTitle = false, sinceEpoch = 0 } = {}) {
+export async function sendTelegramAutopostViaCdp(task, { cdpBaseUrl, shouldAbort = () => false, onStep = () => {}, verifyOnly = false, scanOnly = false, checkOnly = false, anyTitle = false, sinceEpoch = 0, peerFor = () => '', onPeer = () => {} } = {}) {
   const base = cdpBaseUrl ? normalizeLocalCdpBaseUrl(cdpBaseUrl) : null;
   if (!base) return { kind: 'blocked', reason: 'cdp_not_configured' };
   const text = normalizeText(task?.material?.text);
@@ -650,13 +650,26 @@ export async function sendTelegramAutopostViaCdp(task, { cdpBaseUrl, shouldAbort
 
     // 2. Відкрити чат за посиланням і переконатися, що це він.
     onStep('open', 'відкриваю чат');
-    const url = telegramWebUrl(target);
-    await openFresh(client, url);
-    let opened = await waitForOpenChat(page, shouldAbort, Math.min(deadlineAt, Date.now() + OPEN_CHAT_TIMEOUT_MS), 7_000);
-    // Telegram Web іноді з'їдає глибоке посилання відразу після завантаження: одна повторна спроба замість 25 с очікування.
-    for (let again = 0; again < 2 && opened.stalled; again += 1) {
+    let url = telegramWebUrl(target);
+    let opened = null;
+    // Чат зі списку чатів акаунта — за номером (`#-100…`), без глибокого посилання: resolveUsername має денний ліміт на акаунт, і 14.12
+    // після автопошуку автопост отримував telegram_chat_not_opened. Не та назва чи не відкрився — звичайне посилання нижче.
+    const knownPeer = target.kind === 'username' ? String(peerFor(target.name) || '') : '';
+    if (/^-\d+$/.test(knownPeer)) {
+      await openFresh(client, telegramWebUrl({ kind: 'private', peerId: knownPeer }));
+      opened = await waitForOpenChat(page, shouldAbort, Math.min(deadlineAt, Date.now() + 20_000), 7_000);
+      if (opened.aborted) return { kind: 'blocked', reason: 'cancelled' };
+      if (opened.timedOut || opened.stalled || !opened.state?.title || (!anyTitle && !similarTelegramTitle(task.target.expectedName, opened.state.title))) opened = null;
+      else url = telegramWebUrl({ kind: 'private', peerId: knownPeer });
+    }
+    if (!opened) {
       await openFresh(client, url);
-      opened = await waitForOpenChat(page, shouldAbort, Math.min(deadlineAt, Date.now() + OPEN_CHAT_TIMEOUT_MS), again === 0 ? 7_000 : 0);
+      opened = await waitForOpenChat(page, shouldAbort, Math.min(deadlineAt, Date.now() + OPEN_CHAT_TIMEOUT_MS), 7_000);
+      // Telegram Web іноді з'їдає глибоке посилання відразу після завантаження: одна повторна спроба замість 25 с очікування.
+      for (let again = 0; again < 2 && opened.stalled; again += 1) {
+        await openFresh(client, url);
+        opened = await waitForOpenChat(page, shouldAbort, Math.min(deadlineAt, Date.now() + OPEN_CHAT_TIMEOUT_MS), again === 0 ? 7_000 : 0);
+      }
     }
     if (opened.aborted) return { kind: 'blocked', reason: 'cancelled' };
     const state = opened.state || {};
@@ -670,6 +683,7 @@ export async function sendTelegramAutopostViaCdp(task, { cdpBaseUrl, shouldAbort
     }
     const observedTarget = state.title;
     const peerId = state.peerId || (target.kind === 'private' ? target.peerId : '');
+    if (target.kind === 'username' && /^-\d+$/.test(String(peerId))) { try { onPeer(target.name, String(peerId), state.title); } catch {} }
     // Вікна від попередньої спроби (вікно фото, помилка, діалог оплати): закриваємо до будь-якого кліку. Діалог оплати означає платний чат.
     const leftoverPaid = await clearLeftoverModals(page);
     if (leftoverPaid) return { kind: 'blocked', reason: 'telegram_paid_messages', observedTarget, detail: `leftover: ${leftoverPaid}`.slice(0, 300), sendAttempted: false };

@@ -550,7 +550,7 @@ const peerDirectory = { byUsername: new Map(), byTitle: new Map(), titlesAt: 0 }
 export function normalizeTelegramTitle(title) {
   return String(title || '').toLowerCase().normalize('NFKC').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 }
-function rememberTelegramPeer(username, peerId, title = '') {
+export function rememberTelegramPeer(username, peerId, title = '') {
   if (!username || !/^-\d+$/.test(String(peerId))) return;
   peerDirectory.byUsername.set(String(username).toLowerCase(), String(peerId));
   if (title) peerDirectory.byTitle.set(normalizeTelegramTitle(title), String(peerId));
@@ -572,7 +572,7 @@ export function restoreTelegramPeerDirectory(saved) {
   peerDirectory.titlesAt = Number(saved.titlesAt) || 0;
 }
 export function telegramChatListAge(now = Date.now()) { return now - peerDirectory.titlesAt; }
-function knownTelegramPeer(username, title) {
+export function knownTelegramPeer(username, title) {
   return peerDirectory.byUsername.get(String(username).toLowerCase()) || (title ? peerDirectory.byTitle.get(normalizeTelegramTitle(title)) : '') || '';
 }
 
