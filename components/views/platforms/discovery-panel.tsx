@@ -775,6 +775,7 @@ function reasonLabel(value: string) {
     unknown_chat_type: 'тип чату невідомий',
     unknown_member_count: 'кількість учасників невідома',
     unknown_topic_match: 'тематика не підтверджена',
+    foreign_language: 'назва й опис не українською — без вступу',
     unknown_can_write: 'можливість писати не підтверджена',
     unknown_ads_allowed: 'дозвіл оголошень не підтверджено',
     unknown_activity: 'активність не підтверджена',

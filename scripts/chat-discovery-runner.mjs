@@ -692,6 +692,10 @@ async function processLocalPreflight(task){
   if(Number.isFinite(pre.memberCount)&&pre.memberCount>18000)reasons.push('too_many_members');
   if(pre.topicMatch==='mismatch')reasons.push('topic_mismatch');
   if(pre.canWrite===false)reasons.push('cannot_write');
+  // Назва й опис без кирилиці й без жодної української ознаки (іспанські, арабські, турецькі групи з українських Telegram-чатів):
+  // після вступу історія таких майже завжди порожня, і вони лишались «на розгляд» з вступом, що вже відбувся. Не вступаємо.
+  if(!reasons.length&&pre.topicMatch!=='match'&&pre.membershipState!=='joined'&&!hasUkrainianOrCyrillicSignal(`${pre.observedName||task.name||''}\n${pre.description||''}`))
+    reasons.push('unknown_topic_match','foreign_language');
   // Communities are screened out from invite metadata, before any join.
   if(pre.chatType==='community')reasons.push('community_not_supported');
   if(reasons.length){
@@ -1354,6 +1358,10 @@ function looksUkrainianName(value){
   const text=String(value||'').toLocaleLowerCase('uk-UA').normalize('NFKC');
   return /[їєґ]/u.test(text)||(/і/u.test(text)&&!/[ыэъё]/u.test(text))||/(україн|украин|ukrain|🇺🇦)/u.test(text);
 }
+function hasUkrainianOrCyrillicSignal(value){
+  const text=String(value||'');
+  return /\p{Script=Cyrillic}/u.test(text)||/(ukrain|україн|украин|🇺🇦|(?<![\p{L}\p{N}])ua(?![\p{L}\p{N}]))/iu.test(text);
+}
 function readWaSubgroups(){const empty={listedAt:0,items:[],sizes:{},done:{},at:0};try{return {...empty,...JSON.parse(readFileSync(waSubgroupsFile,'utf8'))};}catch{return empty;}}
 // Підгрупу, уже розібрану перевіркою запрошення на спільноту, щоденний конвеєр не бере вдруге.
 function markWaSubgroupDone(id,record){
@@ -1431,9 +1439,9 @@ async function handleWaSubgroupsTask(task){
   if(value.status==='joined')result=(value.unexpectedMode?'open_':'')+await finishJoinedSubgroup(task,next,title,value);
   state.done[next.id]=value.status==='requested'
     ?{at:Date.now(),result:'requested',size:Number(state.sizes[next.id]?.size)||0,parent:next.parent,parentSubject:next.parentSubject,subject:title}
-    :{at:Date.now(),result,size:value.size||0};
+    :{at:Date.now(),result,size:value.size||Number(state.sizes[next.id]?.size)||0,subject:title,parentSubject:next.parentSubject,...(value.code&&value.status!=='joined'?{code:value.code}:{})};
   writeStateFile(waSubgroupsFile,state);
-  console.log(`WhatsApp subgroup «${title}» (${value.size??state.sizes[next.id]?.size} members): ${result}${value.code?'':value.codeError?' ('+value.codeError+')':''}${value.status==='unexpected_mode'?` (approval mode ${value.approvalMode})`:''}.`);
+  console.log(`WhatsApp subgroup «${title}» (${value.size??state.sizes[next.id]?.size} members): ${result}${value.code?'':value.codeError?' ('+value.codeError+')':''}${value.status==='unexpected_mode'?` (approval mode ${value.approvalMode})`:''}${value.status!=='joined'&&value.code?` (${value.code})`:''}.`);
 }
 
 // Після вступу (відкрита підгрупа, схвалена заявка чи сервер впустив без заявки): підходить і є посилання — у Work OS як
