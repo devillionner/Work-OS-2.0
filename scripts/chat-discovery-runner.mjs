@@ -1384,6 +1384,31 @@ function forwardSubgroupInvite(runId,{gid,subject,size,code,parentSubject}){
   noteDiscoveryProgress(String(runId),(p)=>({sources:p.sources+1,active:true}));
   return true;
 }
+// Посилання з опису підгрупи → у Work OS як звичайне джерело (далі звичайна перевірка кандидата). Якщо серед них є власне
+// посилання підгрупи (його код у квадратних дужках не перевіряємо — Work OS сама відкине дублікати), вступ для отримання
+// посилання не потрібен: підгрупа позначається ownLinkForwarded і в чергу вступу не йде.
+function forwardSubgroupDescription(runId,state,item,row){
+  const desc=String(row.desc||'');
+  const info=state.sizes[row.id]||(state.sizes[row.id]={});
+  if(/[ыэъё]/iu.test(desc)&&!looksUkrainianName(desc.replace(/[ыэъё]/giu,''))&&!/(україн|ukrain|🇺🇦)/iu.test(desc))info.russianDesc=true;
+  const codes=[...new Set([...desc.matchAll(/chat\.whatsapp\.com\/(?:invite\/)?([A-Za-z0-9]{18,24})/giu)].map(m=>m[1]))];
+  const viber=/invite\.viber\.com|viber\.com\/[^\s]*invite|chats\.viber\.com/iu.test(desc);
+  if(!codes.length&&!viber)return;
+  // Чи посилання саме цієї групи: опис групи з одним посиланням, підписаним «посилання/ссылка/link» на вступ/приєднання/запрошення.
+  const own=codes.length>0&&/(посиланн[яі]\s+на\s+(?:приєднання|вступ)|ссылк[аи]\s+на\s+(?:вступлени|присоединени|приглашени)|посилання[- ]запрошення|invite\s+link|link\s+to\s+join|join\s+link)/iu.test(desc);
+  if(own)info.ownLinkForwarded=true;
+  info.descLinks=codes.length;
+  const subject=String(row.subject||item.subject||'').slice(0,180);
+  const community=String(item.parentSubject||'WhatsApp');
+  if(!lastSourceStep||!liveOpen())return;
+  sendLive(liveWs,{type:'source_result',process:'discovery_run',runId,partial:true,
+    batch:{nextCursor:lastSourceStep.cursor,searched:0,done:false,totalTasks:lastSourceStep.total},scannedGroups:[],
+    sources:[{sourceUrl:'https://web.whatsapp.com/#'+encodeURIComponent(row.id),sourceTitle:`Спільнота «${community}»`.slice(0,180),
+      query:'Підгрупи спільнот WhatsApp',seedLabel:community.slice(0,180),context:`${subject} · ${community}`.slice(0,700),
+      text:`${subject} (${row.size} учасників, спільнота «${community}»)\n${desc}`.slice(0,4000)}]});
+  noteDiscoveryProgress(String(runId),(p)=>({sources:p.sources+1,active:true}));
+  console.log(`WhatsApp subgroup description «${subject}» (${row.size}): ${codes.length} WhatsApp link(s)${viber?' + Viber':''}${own?' (own link)':''} sent to Work OS.`);
+}
 function waSubgroupsDue(){
   if(!runControl.active||!lastSourceStep||lastSourceStep.runId!==runControl.runId)return false;
   return Date.now()>=(Number(readWaSubgroups().at)||0)+WA_SUBGROUPS_EVERY_MS;
@@ -1414,7 +1439,10 @@ async function handleWaSubgroupsTask(task){
   if(unsized.length){
     setStatus('working',`Автопошук: розміри підгруп спільнот WhatsApp (${state.items.length-unsized.length}/${state.items.length})`);
     const sized=await querySubgroupSizesViaCdp(unsized,{cdpBaseUrl:whatsappCdp});
-    if(sized.kind==='result')for(const row of sized.value||[])state.sizes[row.id]={size:row.size||0,approval:row.approval,error:row.error||'',subject:row.subject||''};
+    if(sized.kind==='result')for(const row of sized.value||[]){
+      state.sizes[row.id]={size:row.size||0,approval:row.approval,error:row.error||'',subject:row.subject||'',descRead:true};
+      forwardSubgroupDescription(task.runId,state,unsized.find(item=>item.id===row.id)||{id:row.id},row);
+    }
     writeStateFile(waSubgroupsFile,state);
     if(!unsized.slice(30).length){
       const big=state.items.filter(item=>Number(state.sizes[item.id]?.size)>=DISCOVERY_MIN_MEMBERS);
@@ -1422,11 +1450,25 @@ async function handleWaSubgroupsTask(task){
     }
     return;
   }
+  // Описи підгруп (видно без вступу): там часто власне посилання групи й посилання на сусідні групи. Розміри, виміряні до
+  // 3.24.131, — без опису: один раз доміряються порціями по 30.
+  const undescribed=state.items.filter(item=>state.sizes[item.id]&&!state.sizes[item.id].descRead);
+  if(undescribed.length){
+    setStatus('working',`Автопошук: описи підгруп спільнот WhatsApp (${state.items.length-undescribed.length}/${state.items.length})`);
+    const read=await querySubgroupSizesViaCdp(undescribed,{cdpBaseUrl:whatsappCdp});
+    if(read.kind==='result')for(const row of read.value||[]){
+      if(row.error)continue;
+      state.sizes[row.id]={...state.sizes[row.id],size:row.size||state.sizes[row.id].size,descRead:true};
+      forwardSubgroupDescription(task.runId,state,undescribed.find(item=>item.id===row.id)||{id:row.id},row);
+    }
+    writeStateFile(waSubgroupsFile,state);
+    return;
+  }
   // Спершу відкриті (вступ одразу), потім зі схваленням адміна (заявка). Підгрупи, куди власник сам подав заявку
   // (item.requested), не чіпаються: після схвалення runner міг би з них вийти.
   const fitsForJoin=item=>{
     const info=state.sizes[item.id]||{};
-    return !state.done[item.id]&&!item.requested&&Number(info.size)>=DISCOVERY_MIN_MEMBERS
+    return !state.done[item.id]&&!item.requested&&!info.ownLinkForwarded&&!info.russianDesc&&Number(info.size)>=DISCOVERY_MIN_MEMBERS
       &&!subgroupNameLooksNonTarget(`${info.subject||item.subject} ${item.parentSubject}`)
       &&looksUkrainianName(`${info.subject||item.subject} ${item.parentSubject}\n${item.parentEvidence||''}`);
   };

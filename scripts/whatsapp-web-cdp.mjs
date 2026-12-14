@@ -2589,7 +2589,7 @@ export async function querySubgroupSizesViaCdp(items, { cdpBaseUrl } = {}) {
         const meta=GM.get(it.parent);
         const any=meta?.joinedSubgroups?.length?meta.joinedSubgroups[0]:undefined;
         const r=await Q.querySubgroup({anyJoinedSubgroupId:any,parentGroupId:W.createWid(it.parent),subgroupId:W.createWid(it.id)});
-        out.push({id:it.id,size:Number(r?.size)||0,approval:Boolean(r?.membershipApprovalMode),subject:String(r?.subject||'').slice(0,180),suspended:Boolean(r?.suspended)});
+        out.push({id:it.id,size:Number(r?.size)||0,approval:Boolean(r?.membershipApprovalMode),subject:String(r?.subject||'').slice(0,180),suspended:Boolean(r?.suspended),desc:String(r?.desc||'').slice(0,2000)});
       }catch(e){out.push({id:it.id,error:String(e?.status||e?.message||e).slice(0,60)});}
       await new Promise(r=>setTimeout(r,700));
     }
