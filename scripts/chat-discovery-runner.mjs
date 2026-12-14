@@ -20,7 +20,7 @@ import {
   sendWhatsappAutopostViaCdp,
   checkWhatsappWaitingInviteViaCdp,
   toWhatsAppWebInviteUrl,
-} from './whatsapp-web-cdp.mjs';
+  joinCommunitySubgroupViaCdp, listUnjoinedSubgroupsViaCdp, querySubgroupSizesViaCdp, subgroupNameLooksNonTarget } from './whatsapp-web-cdp.mjs';
 import { JOINED_GROUPS_PER_STEP, recordDiscoverySourceOutcome, hydrateDiscoverySourceFeedback, telegramGroupDiscoveryPlan, telegramGroupSource } from './chat-discovery-source-crawl.mjs';
 import { TELEGRAM_PARALLEL_TABS, knownTelegramPeer, openTelegramWebSessions, rememberTelegramPeer, restoreTelegramPeerDirectory, restoreTelegramResolveBudget, scanTelegramGroupForInvites, searchTelegramPublicGroups, setTelegramChatListPeers, telegramChatListAge, telegramChatListGroups, telegramPeerDirectorySnapshot, telegramResolveBudgetSnapshot } from './telegram-web-cdp.mjs';
 import { MAX_REVISIT_GROUPS, isGroupScanDue, parseScanMemory, productiveGroupsDue, rememberScannedGroups } from './telegram-group-memory.mjs';
@@ -1215,6 +1215,88 @@ setInterval(()=>{
   if(!facebookDue()||incomingTaskQueue.some(item=>item.taskProcess==='discovery_facebook'))return;
   if(liveWs&&liveWs.readyState===WebSocket.OPEN)enqueueTask(liveWs,'discovery_facebook',{runId:runControl.runId});
 },60_000).unref?.();
+// ── Підгрупи спільнот WhatsApp (3.24.123) ──
+// У ~50 спільнотах власника ~265 невступлених підгруп; розмір видно без вступу. Раз на добу — список і розміри (порціями по 30),
+// потім по одній: відкрита, від 300, назва не нецільова → вступ (рахується в ліміт 30/год) → посилання-запрошення, якщо WhatsApp
+// дає його учаснику → у Work OS як звичайне запрошення (далі — звичайна перевірка). Без посилання чи замала / писати не можна — вихід.
+const waSubgroupsFile=join(dirname(statusFile),'wa-subgroups.json');
+const WA_SUBGROUPS_EVERY_MS=2*60_000;
+const WA_SUBGROUPS_RELIST_MS=24*60*60_000;
+// Та сама ознака, що в Work OS (isLikelyUkrainianCommunity): без неї запрошення там відкинеться, і вступ пропаде марно.
+function looksUkrainianName(value){
+  const text=String(value||'').toLocaleLowerCase('uk-UA').normalize('NFKC');
+  return /[їєґ]/u.test(text)||(/і/u.test(text)&&!/[ыэъё]/u.test(text))||/(україн|украин|ukrain|🇺🇦)/u.test(text);
+}
+function readWaSubgroups(){const empty={listedAt:0,items:[],sizes:{},done:{},at:0};try{return {...empty,...JSON.parse(readFileSync(waSubgroupsFile,'utf8'))};}catch{return empty;}}
+function waSubgroupsDue(){
+  if(!runControl.active||!lastSourceStep||lastSourceStep.runId!==runControl.runId)return false;
+  return Date.now()>=(Number(readWaSubgroups().at)||0)+WA_SUBGROUPS_EVERY_MS;
+}
+setInterval(()=>{
+  if(!waSubgroupsDue()||incomingTaskQueue.some(item=>item.taskProcess==='discovery_wa_subgroups'))return;
+  if(liveWs&&liveWs.readyState===WebSocket.OPEN)enqueueTask(liveWs,'discovery_wa_subgroups',{runId:runControl.runId});
+},60_000).unref?.();
+async function handleWaSubgroupsTask(task){
+  if(!waSubgroupsDue()||task.runId!==runControl.runId)return;
+  const state=readWaSubgroups();
+  state.at=Date.now();
+  if(!state.listedAt||Date.now()-state.listedAt>WA_SUBGROUPS_RELIST_MS){
+    const listed=await listUnjoinedSubgroupsViaCdp({cdpBaseUrl:whatsappCdp});
+    if(listed.kind!=='result'||!Array.isArray(listed.value)){writeStateFile(waSubgroupsFile,state);console.warn(`WhatsApp subgroups: list failed (${listed.reason||'?'}).`);return;}
+    state.items=listed.value;state.listedAt=Date.now();state.sizes={};
+    console.log(`WhatsApp subgroups: ${state.items.length} unjoined subgroup(s) in owner communities.`);
+    writeStateFile(waSubgroupsFile,state);
+    return;
+  }
+  const unsized=state.items.filter(item=>!state.sizes[item.id]);
+  if(unsized.length){
+    setStatus('working',`Автопошук: розміри підгруп спільнот WhatsApp (${state.items.length-unsized.length}/${state.items.length})`);
+    const sized=await querySubgroupSizesViaCdp(unsized,{cdpBaseUrl:whatsappCdp});
+    if(sized.kind==='result')for(const row of sized.value||[])state.sizes[row.id]={size:row.size||0,approval:row.approval,error:row.error||'',subject:row.subject||''};
+    writeStateFile(waSubgroupsFile,state);
+    if(!unsized.slice(30).length){
+      const big=state.items.filter(item=>Number(state.sizes[item.id]?.size)>=DISCOVERY_MIN_MEMBERS);
+      console.log(`WhatsApp subgroups: sizes known — ${big.length} with ${DISCOVERY_MIN_MEMBERS}+ members (${big.filter(item=>!state.sizes[item.id]?.approval).length} open).`);
+    }
+    return;
+  }
+  const next=state.items.find(item=>{
+    const info=state.sizes[item.id]||{};
+    return !state.done[item.id]&&!info.approval&&!item.approval&&Number(info.size)>=DISCOVERY_MIN_MEMBERS
+      &&!subgroupNameLooksNonTarget(`${info.subject||item.subject} ${item.parentSubject}`)
+      &&looksUkrainianName(`${info.subject||item.subject} ${item.parentSubject}`);
+  });
+  if(!next){writeStateFile(waSubgroupsFile,state);return;}
+  if(discoveryJoinWaitMs()>0){writeStateFile(waSubgroupsFile,state);return;}
+  const title=state.sizes[next.id]?.subject||next.subject;
+  setStatus('working',`Автопошук: вступ у підгрупу «${title}» (спільнота «${next.parentSubject}»)`);
+  noteDiscoveryJoin('subgroup:'+next.id);
+  const joined=await joinCommunitySubgroupViaCdp(next,{cdpBaseUrl:whatsappCdp});
+  const value=joined.kind==='result'?joined.value||{}:{status:joined.reason||'failed'};
+  if(/rate.?overlimit|\b429\b|too.?many|rate.?limit/i.test(JSON.stringify(value)))pauseDiscoveryJoins(DISCOVERY_JOIN_WINDOW_MS,'WhatsApp limited subgroup joins');
+  let result=value.status;
+  if(value.status==='joined'){
+    const fits=Number(value.size)>=DISCOVERY_MIN_MEMBERS&&value.canWrite;
+    if(fits&&value.code&&lastSourceStep){
+      result='sent';
+      const link='https://chat.whatsapp.com/'+value.code;
+      sendLive(liveWs,{type:'source_result',process:'discovery_run',runId:task.runId,partial:true,
+        batch:{nextCursor:lastSourceStep.cursor,searched:0,done:false,totalTasks:lastSourceStep.total},scannedGroups:[],
+        sources:[{sourceUrl:'https://web.whatsapp.com/#'+encodeURIComponent(value.gid||next.id),sourceTitle:`Спільнота «${next.parentSubject||'WhatsApp'}»`.slice(0,180),
+          query:'Підгрупи спільнот WhatsApp',seedLabel:String(next.parentSubject||title).slice(0,180),context:`${value.subject||title} · спільнота «${next.parentSubject}»`.slice(0,700),
+          text:`${value.subject||title} (${value.size} учасників, підгрупа спільноти «${next.parentSubject}»)\n${link}`}]});
+      noteDiscoveryProgress(String(task.runId),(p)=>({sources:p.sources+1,active:true}));
+    }else{
+      result=!fits?(value.canWrite?'too_small':'cannot_write'):'no_invite_link';
+      const left=await leaveWhatsappGroupViaRuntime(value.gid||next.id,{cdpBaseUrl:whatsappCdp}).catch(()=>({kind:'blocked'}));
+      if(left.kind!=='result')result+='+leave_failed';
+    }
+  }
+  state.done[next.id]={at:Date.now(),result,size:value.size||0};
+  writeStateFile(waSubgroupsFile,state);
+  console.log(`WhatsApp subgroup «${title}» (${value.size??state.sizes[next.id]?.size} members): ${result}${value.code?'':value.codeError?' ('+value.codeError+')':''}.`);
+}
+
 async function handleFacebookSourceTask(task){
   if(!facebookDue()||task.runId!==runControl.runId)return;
   const state=readFacebookState();
@@ -2191,6 +2273,7 @@ async function pumpTaskQueue(){
       if(next.taskProcess==='discovery_run_task')return handleRunCandidateTask(next.task);
       if(next.taskProcess==='discovery_run_source')return handleRunSourceStep(next.task);
       if(next.taskProcess==='discovery_facebook')return handleFacebookSourceTask(next.task);
+      if(next.taskProcess==='discovery_wa_subgroups')return handleWaSubgroupsTask(next.task);
     });
   }catch(error){
     console.error(`Live channel task handler (${next.taskProcess}) failed: ${error instanceof Error?error.message:String(error)}`);

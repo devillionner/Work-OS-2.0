@@ -2509,3 +2509,89 @@ export async function createCdpClient(url) {
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
+
+// ── Підгрупи спільнот WhatsApp (3.24.123) ────────────────────────────────────────────────────────────────────────────
+// Дослідження 14.12 (лише читання): у ~50 спільнотах власника ~265 невступлених підгруп; розмір кожної видно без вступу
+// (WAWebGroupQuerySubGroupsJob.querySubgroup, ~0,3 с); від 300 учасників — 38 (24 відкриті). Посилання-запрошення звичайному
+// учаснику дає приблизно кожна друга-третя група (fetchMexGroupInviteCode, інакше 401/403).
+async function evaluateInWhatsapp(cdpBaseUrl, expression) {
+  const base = normalizeLocalCdpBaseUrl(cdpBaseUrl);
+  if (!base) return { kind: 'blocked', reason: cdpBaseUrl ? 'cdp_not_local' : 'cdp_not_configured' };
+  const page = await findOrCreateWhatsappPage(base);
+  if (!isLocalCdpWebSocketUrl(page.webSocketDebuggerUrl)) return { kind: 'blocked', reason: 'cdp_websocket_not_local' };
+  const client = await createWhatsappPageClient(page);
+  try {
+    const response = await client.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+    if (response?.exceptionDetails) return { kind: 'blocked', reason: 'evaluate_failed', detail: String(response.exceptionDetails?.exception?.description || '').slice(0, 200) };
+    return { kind: 'result', value: response?.result?.value };
+  } catch (error) {
+    return { kind: 'blocked', reason: 'evaluate_failed', detail: error instanceof Error ? error.message : String(error) };
+  } finally {
+    client.close();
+  }
+}
+
+/** Невступлені підгрупи спільнот власника (без розмірів): [{id,parent,parentSubject,subject,approval,requested}]. */
+export async function listUnjoinedSubgroupsViaCdp({ cdpBaseUrl } = {}) {
+  return evaluateInWhatsapp(cdpBaseUrl, `(()=>{
+    const models=window.require('WAWebUnjoinedSubgroupMetadataCollection')._models||[];
+    const chats=window.require('WAWebCollections').Chat;
+    return models.filter(m=>!m.defaultSubgroup&&!m.hiddenSubgroup&&!m.suspended).map(m=>{
+      const parent=String(m.parentGroupId?._serialized||m.parentGroupId||'');
+      const parentChat=chats.get(parent);
+      return {id:String(m.id?._serialized||m.id||''),parent,parentSubject:String(parentChat?.formattedTitle||parentChat?.name||'').slice(0,180),
+        subject:String(m.subject||'').slice(0,180),approval:Boolean(m.membershipApprovalMode),requested:Boolean(m.membershipApprovalRequest)};
+    });
+  })()`);
+}
+
+/** Розміри підгруп без вступу (порція до 30, ~0,7 с на кожну). */
+export async function querySubgroupSizesViaCdp(items, { cdpBaseUrl } = {}) {
+  const batch = (Array.isArray(items) ? items : []).slice(0, 30).map((item) => ({ id: item.id, parent: item.parent }));
+  return evaluateInWhatsapp(cdpBaseUrl, `(async()=>{
+    const W=window.require('WAWebWidFactory'),Q=window.require('WAWebGroupQuerySubGroupsJob'),GM=window.require('WAWebGroupMetadataCollection');
+    const out=[];
+    for(const it of ${JSON.stringify(batch)}){
+      try{
+        const meta=GM.get(it.parent);
+        const any=meta?.joinedSubgroups?.length?meta.joinedSubgroups[0]:undefined;
+        const r=await Q.querySubgroup({anyJoinedSubgroupId:any,parentGroupId:W.createWid(it.parent),subgroupId:W.createWid(it.id)});
+        out.push({id:it.id,size:Number(r?.size)||0,approval:Boolean(r?.membershipApprovalMode),subject:String(r?.subject||'').slice(0,180),suspended:Boolean(r?.suspended)});
+      }catch(e){out.push({id:it.id,error:String(e?.status||e?.message||e).slice(0,60)});}
+      await new Promise(r=>setTimeout(r,700));
+    }
+    return out;
+  })()`);
+}
+
+/**
+ * Вступ у відкриту підгрупу спільноти, де власник уже є. Повертає розмір, чи можна писати, і посилання-запрошення,
+ * якщо WhatsApp дає його учаснику. Виходу тут немає: рішення приймає runner (leaveWhatsappGroupViaRuntime).
+ */
+export async function joinCommunitySubgroupViaCdp({ id, parent }, { cdpBaseUrl } = {}) {
+  return evaluateInWhatsapp(cdpBaseUrl, `(async()=>{
+    const W=window.require('WAWebWidFactory'),J=window.require('WAWebGroupJoinSubgroupJob'),T=window.require('WAWebGroupType');
+    const GM=window.require('WAWebGroupMetadataCollection');
+    const p=W.createWid(${JSON.stringify(String(parent))}),s=W.createWid(${JSON.stringify(String(id))});
+    try{await J.joinSubgroup({groupType:T.GroupType.LINKED_SUBGROUP,parentGroupId:p,subgroupId:s,request:false});}
+    catch(e){return {status:'join_failed',code:String(e?.status||e?.name||e?.message||e).slice(0,80)};}
+    let meta=null;
+    for(let i=0;i<24&&!meta;i++){await new Promise(r=>setTimeout(r,500));meta=GM.get(s);}
+    if(!meta)return {status:'membership_not_confirmed'};
+    try{const Q=window.require('WAWebGroupQueryJob');if(Q.queryAndUpdateGroupMetadataById)await Promise.race([Q.queryAndUpdateGroupMetadataById({id:s}),new Promise(r=>setTimeout(r,4000))]);}catch{}
+    meta=GM.get(s)||meta;
+    const size=Number(meta.size||meta.participants?.length||0);
+    const admin=Boolean(meta.participants?.iAmAdmin?.());
+    const canWrite=!meta.announce||admin;
+    let code='',codeError='';
+    try{const r=await window.require('WAWebMexFetchGroupInviteCodeJob').fetchMexGroupInviteCode(s);code=String(r?.code||r||'');}
+    catch(e){codeError=String(e?.status||e?.message||e).slice(0,40);}
+    return {status:'joined',gid:String(s._serialized||${JSON.stringify(String(id))}),size,canWrite,subject:String(meta.subject||'').slice(0,180),code:/^[A-Za-z0-9]{10,}$/.test(code)?code:'',codeError};
+  })()`);
+}
+
+/** Назва підгрупи явно нецільова (спам, релігія, екскурсії, чужа аудиторія) — не витрачати на неї вступ. */
+export function subgroupNameLooksNonTarget(name) {
+  const text = String(name || '');
+  return spamPattern.test(text) || nonTargetGroupPattern.test(text) || foreignAudiencePattern.test(text);
+}
