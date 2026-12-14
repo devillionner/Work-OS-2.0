@@ -257,7 +257,12 @@ export async function joinWhatsappInviteViaRuntime(
           const joinedAt=alreadyJoined?knownJoinedAt:Date.now();
           const wid=widFactory.createWid(gid);
           let chat=collections.Chat.get(wid);
-          if(!chat&&collections.Chat.find)chat=await race(collections.Chat.find(wid),'chat_find');
+          // 2026-12-14: Chat.find у новому WhatsApp Web падає («this.findImpl is not a function») на чаті, якого ще немає в
+          // пам'яті, — саме так одразу після вступу. Спершу WAWebFindChatAction.findExistingChat, потім коротке очікування моделі.
+          const finder=window.require?.('WAWebFindChatAction');
+          if(!chat&&finder?.findExistingChat){try{chat=await race(finder.findExistingChat(wid),'chat_find');}catch{}}
+          if(!chat&&collections.Chat.find){try{chat=await race(collections.Chat.find(wid),'chat_find');}catch{}}
+          for(let wait=0;!chat&&wait<6;wait++){await new Promise(resolve=>setTimeout(resolve,500));chat=collections.Chat.get(wid);}
           if(!chat)return {ok:false,reason:'joined_chat_not_found',gid};
           const stepRace=(promise,label,maxMs=2500)=>Promise.race([
             Promise.resolve(promise),
