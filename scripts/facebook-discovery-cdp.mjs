@@ -83,6 +83,9 @@ async function readFacebookPage({ cdpBaseUrl, url, scrolls = 4, groups = false }
     return { kind: 'blocked', reason: 'facebook_page_failed', detail: error instanceof Error ? error.message : String(error) };
   } finally {
     try { client.close(); } catch {}
+    // Вкладка закривається після кожного запиту: id у пам'яті губився з перезапуском runner, і вкладки Facebook накопичувались (14.12: чотири).
+    try { await fetch(`${base}/json/close/${page.id}`, { signal: AbortSignal.timeout(4_000) }); } catch {}
+    if (ownTabId === page.id) ownTabId = '';
   }
 }
 

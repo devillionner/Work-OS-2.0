@@ -129,7 +129,8 @@ export function workbookSearchPlan(seed) {
     return 4; // never measured: ahead of what is proven dead, behind what is proven to work
   };
   const rankedTemplates=[...cityTemplates].sort((a,b)=>measuredRank(a)-measuredRank(b));
-  const broadTemplates=rankedTemplates.slice(0,3);
+  // 14.12 (власник): більше ключових слів із таблиці для 20 найбільших міст кожної країни — 6 замість 3 (решта поки не міряна).
+  const broadTemplates=rankedTemplates.slice(0,6);
   const fallbackTemplates=rankedTemplates.slice(0,3);
   const tasks=[];
   const seenQueries=new Set();
