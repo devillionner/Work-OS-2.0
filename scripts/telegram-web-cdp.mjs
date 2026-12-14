@@ -543,7 +543,9 @@ export async function scanTelegramGroupForInvites(session, { username, title = '
   await session.closeInChatSearch();
   // Viber links in the same group (ROADMAP 1e). A failed or unavailable second search never spoils the
   // WhatsApp result above: the group is still «scanned», just without Viber links this time.
-  const viber = await scanOpenChatForViber(session);
+  // 2026-12-14: у 1280 переглянутих групах — жодного посилання Viber, а другий пошук коштував час на кожній групі. Вимкнено;
+  // повернути — TELEGRAM_SCAN_VIBER = true.
+  const viber = TELEGRAM_SCAN_VIBER ? await scanOpenChatForViber(session) : { flood: false, links: new Map() };
   if (viber.flood) return { kind: 'blocked', reason: 'telegram_flood_wait' };
   for (const [link, text] of viber.links) if (!snippets.has(link)) snippets.set(link, text);
   return {
@@ -552,6 +554,8 @@ export async function scanTelegramGroupForInvites(session, { username, title = '
     invites: [...snippets.entries()].map(([link, text]) => ({ link, text })),
   };
 }
+
+const TELEGRAM_SCAN_VIBER = false;
 
 async function scanOpenChatForViber(session) {
   const links = new Map();
