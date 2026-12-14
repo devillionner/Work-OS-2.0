@@ -1397,10 +1397,15 @@ async function handleWaSubgroupsTask(task){
   const state=readWaSubgroups();
   state.at=Date.now();
   if(await checkWaSubgroupRequests(task,state)){writeStateFile(waSubgroupsFile,state);return;}
-  if(!state.listedAt||Date.now()-state.listedAt>WA_SUBGROUPS_RELIST_MS){
+  // Список до 3.24.130 без parentEvidence — перечитати (розміри зберігаються).
+  if(!state.listedAt||Date.now()-state.listedAt>WA_SUBGROUPS_RELIST_MS||(state.items.length&&!state.items.some(item=>'parentEvidence' in item))){
     const listed=await listUnjoinedSubgroupsViaCdp({cdpBaseUrl:whatsappCdp});
     if(listed.kind!=='result'||!Array.isArray(listed.value)){writeStateFile(waSubgroupsFile,state);console.warn(`WhatsApp subgroups: list failed (${listed.reason||'?'}).`);return;}
-    state.items=listed.value;state.listedAt=Date.now();state.sizes={};
+    // Розміри зберігаються для тих, хто лишився в списку, і доміряються лише для нових; раз на добу міряються заново.
+    const keepSizes=state.listedAt&&Date.now()-state.listedAt<WA_SUBGROUPS_RELIST_MS;
+    const ids=new Set(listed.value.map(item=>item.id));
+    state.sizes=keepSizes?Object.fromEntries(Object.entries(state.sizes).filter(([id])=>ids.has(id))):{};
+    state.items=listed.value;state.listedAt=keepSizes?state.listedAt:Date.now();
     console.log(`WhatsApp subgroups: ${state.items.length} unjoined subgroup(s) in owner communities.`);
     writeStateFile(waSubgroupsFile,state);
     return;
@@ -1423,7 +1428,7 @@ async function handleWaSubgroupsTask(task){
     const info=state.sizes[item.id]||{};
     return !state.done[item.id]&&!item.requested&&Number(info.size)>=DISCOVERY_MIN_MEMBERS
       &&!subgroupNameLooksNonTarget(`${info.subject||item.subject} ${item.parentSubject}`)
-      &&looksUkrainianName(`${info.subject||item.subject} ${item.parentSubject}`);
+      &&looksUkrainianName(`${info.subject||item.subject} ${item.parentSubject}\n${item.parentEvidence||''}`);
   };
   const needsApproval=item=>Boolean(state.sizes[item.id]?.approval||item.approval);
   const next=state.items.find(item=>fitsForJoin(item)&&!needsApproval(item))||state.items.find(item=>fitsForJoin(item)&&needsApproval(item));

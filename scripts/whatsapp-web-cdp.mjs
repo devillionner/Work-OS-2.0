@@ -2560,11 +2560,20 @@ export async function listUnjoinedSubgroupsViaCdp({ cdpBaseUrl } = {}) {
   return evaluateInWhatsapp(cdpBaseUrl, `(()=>{
     const models=window.require('WAWebUnjoinedSubgroupMetadataCollection')._models||[];
     const chats=window.require('WAWebCollections').Chat;
+    // Ознака спільноти: опис спільноти й назви її груп (і вступлених, і ні) — «БАРАХОЛКА. Люнен» сама без української ознаки,
+    // а поруч у тій самій спільноті «Люнен Україна» і «РОБОТА ЛЮНЕН УКРАЇНА».
+    const GM=window.require('WAWebGroupMetadataCollection');
+    const siblings=new Map();
+    const add=(parent,title)=>{if(!parent||!title)return;const list=siblings.get(parent)||[];if(list.length<40)list.push(String(title).slice(0,80));siblings.set(parent,list);};
+    for(const m of models)add(String(m.parentGroupId?._serialized||m.parentGroupId||''),m.subject);
+    for(const c of chats.getModelsArray?chats.getModelsArray():[]){const meta=c.groupMetadata;const p=meta?.parentGroup;if(p)add(String(p._serialized||p),c.formattedTitle||meta.subject);}
     return models.filter(m=>!m.defaultSubgroup&&!m.hiddenSubgroup&&!m.suspended).map(m=>{
       const parent=String(m.parentGroupId?._serialized||m.parentGroupId||'');
       const parentChat=chats.get(parent);
+      const parentDesc=String(GM.get(parent)?.desc||'').slice(0,400);
       return {id:String(m.id?._serialized||m.id||''),parent,parentSubject:String(parentChat?.formattedTitle||parentChat?.name||'').slice(0,180),
-        subject:String(m.subject||'').slice(0,180),approval:Boolean(m.membershipApprovalMode),requested:Boolean(m.membershipApprovalRequest)};
+        subject:String(m.subject||'').slice(0,180),approval:Boolean(m.membershipApprovalMode),requested:Boolean(m.membershipApprovalRequest),
+        parentEvidence:(parentDesc+' / '+(siblings.get(parent)||[]).join(' / ')).slice(0,1500)};
     });
   })()`);
 }
