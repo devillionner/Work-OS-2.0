@@ -919,6 +919,25 @@ async function crawlTelegramGroupStep(step,local,onGroupSource=null,onProgress=n
   return outcome;
 }
 
+// Скільки чекати перед повтором кроку після збою Telegram; null — повторів не буде, партія стає на паузу.
+const TELEGRAM_RETRY_SCHEDULE={
+  telegram_search_unavailable:[2,10,30],
+  telegram_tab_unavailable:[2,10,30],
+  cdp_unavailable:[2,10,30],
+  telegram_search_throttled:[30,60,120,240],
+  telegram_flood_wait:[30,60,120,240],
+};
+function telegramBlockRetryMs(reason,attempt){
+  const minutes=TELEGRAM_RETRY_SCHEDULE[reason]?.[attempt];
+  return Number.isFinite(minutes)?minutes*60_000:null;
+}
+const TELEGRAM_RETRY_LABELS={
+  telegram_search_unavailable:'пошук Telegram не відповідає',
+  telegram_tab_unavailable:'вкладка Telegram не відповідає',
+  cdp_unavailable:'браузер runner не відповідає',
+  telegram_search_throttled:'Telegram тимчасово обмежив пошук',
+  telegram_flood_wait:'Telegram просить зачекати',
+};
 const TELEGRAM_BLOCK_LABELS={
   telegram_search_throttled:'Telegram перестав повертати результати пошуку — автопошук зупинено, продовж за кілька годин',
   telegram_flood_wait:'Telegram тимчасово обмежив пошук — автопошук зупинено, продовж пізніше',
@@ -1055,11 +1074,31 @@ async function handleRunSourceStep(job){
   };
   // Each group's invites go to the DO right away (partial: cursor unchanged, the step stays in flight).
   const streamed=new Set();
-  const crawled=await crawlTelegramGroupStep(step,{runId:job.runId},(source,username)=>{
-    streamed.add(String(username).toLowerCase());
-    sendLive(liveWs,{type:'source_result',process:'discovery_run',runId:job.runId,partial:true,
-      batch:{nextCursor:cursor,searched:1,done:false,totalTasks:plan.length},sources:[source],scannedGroups:[username]});
-  },sendStepProgress);
+  // Збій Telegram, який минає сам (пошук не відповідає, обмеження акаунта, вкладка зависла), більше не ставить партію на
+  // паузу до ручного «Продовжити»: runner сам чекає й повторює той самий крок (13.12 партія простояла так 18 годин).
+  // Пауза лишається лише там, де потрібна людина (вхід у Telegram, немає вкладки), або коли повтори вичерпано.
+  let crawled;
+  for(let attempt=0;;attempt++){
+    crawled=await crawlTelegramGroupStep(step,{runId:job.runId},(source,username)=>{
+      streamed.add(String(username).toLowerCase());
+      sendLive(liveWs,{type:'source_result',process:'discovery_run',runId:job.runId,partial:true,
+        batch:{nextCursor:cursor,searched:1,done:false,totalTasks:plan.length},sources:[source],scannedGroups:[username]});
+    },sendStepProgress);
+    if(!crawled.blockedReason)break;
+    const waitMs=telegramBlockRetryMs(crawled.blockedReason,attempt);
+    if(waitMs===null)break;
+    const at=new Date(Date.now()+waitMs).toLocaleTimeString('uk-UA',{timeZone:'Europe/Kyiv',hour:'2-digit',minute:'2-digit'});
+    console.warn(`Telegram source: ${crawled.blockedReason}, retry ${attempt+1} of the same step at ${at} (Kyiv).`);
+    const short=TELEGRAM_RETRY_LABELS[crawled.blockedReason]||'Telegram тимчасово не відповідає';
+    setStatus('working',`Автопошук: ${short} — продовжу сам о ${at}`);
+    sendLive(liveWs,{type:'source_progress',process:'discovery_run',runId:job.runId,activity:`${short} — продовжу сам о ${at}`});
+    const until=Date.now()+waitMs;
+    while(Date.now()<until){
+      if(!runControl.active||runControl.runId!==job.runId)return;
+      await sleep(5000);
+    }
+    if(!runControl.active||runControl.runId!==job.runId)return;
+  }
   const unstreamedGroups=crawled.scannedGroups.filter(username=>!streamed.has(String(username).toLowerCase()));
   if(crawled.blockedReason){
     // Stop instead of hammering Telegram; the cursor stays on this step, so «Продовжити» resumes it.
