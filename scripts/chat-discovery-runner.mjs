@@ -848,7 +848,13 @@ async function processCommunityCandidate(task,pre){
   const joinedNote=joinedByRunner?['community_joined']:[];
   const base={...pre,status:'inspected',communityJoined:joinedByRunner,joinedThisAttempt:joinedCommunityNow,
     subgroups:list.filter(sub=>!sub.defaultSubgroup).slice(0,20).map(sub=>({subject:sub.subject,size:sub.size,approval:sub.approval}))};
-  const pick=fitting[0];
+  // Описи підгруп спільноти: посилання з них — у Work OS (як для підгруп власних спільнот); підгрупа з власним посиланням
+  // в описі вже передана — у неї не вступаємо.
+  const descState=readWaSubgroups();
+  for(const sub of list)if(sub.desc&&!sub.defaultSubgroup)forwardSubgroupDescription(task.runId,descState,{id:sub.id,subject:sub.subject,parentSubject:communityName},sub);
+  writeStateFile(waSubgroupsFile,descState);
+  const pick=fitting.find(sub=>!descState.sizes[sub.id]?.ownLinkForwarded);
+  if(!pick&&fitting.length)return communityReject(task,base,['community_subgroup_forwarded',...joinedNote]);
   if(!pick)return communityReject(task,base,['community_no_fit_subgroup',...joinedNote]);
   // Підгрупа, де власник уже є (загальний чат, куди спільнота додає сама), — без нового вступу й без виходу з неї.
   if(!pick.joined){

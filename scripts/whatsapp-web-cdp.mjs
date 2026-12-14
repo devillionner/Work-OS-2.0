@@ -2763,6 +2763,7 @@ export async function listCommunitySubgroupsViaCdp(parent, { cdpBaseUrl } = {}) 
           if(typeof r?.membershipApprovalMode==='boolean')row.approval=r.membershipApprovalMode;
           row.suspended=r?.suspended===true;
           if(r?.subject)row.subject=String(r.subject).slice(0,180);
+          row.desc=String(r?.desc||'').slice(0,2000);
         }catch(e){row.error=String(e?.status||e?.message||e).slice(0,60);}
         await sleep(400);
       }

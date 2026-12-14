@@ -752,3 +752,8 @@ vinext (App Router, сумісний з Next, на Vite + Cloudflare Workers) ·
 - «БАРАХОЛКА. Люнен»: runner вступив, посилання 401, `sendExitGroup` повернув успіх, але власник лишився учасником (знайдено 15.12 ~00:50, вийшов вручну тим самим `leaveWhatsappGroupViaRuntime`, перевірено `iAmMember()` = false). Решта 6 виходів підгруп — підтверджено.
 - `leaveWhatsappGroupViaRuntime`: після `sendExitGroup` до 6 с чекає `participants.iAmMember()` = false (або `isReadOnly`), інакше ще одна спроба; не вийшло — `still_member` (runner пише `+leave_failed`).
 - `listCommunitySubgroupsViaCdp`: `joined` — за `iAmMember()`, а не за наявністю метаданих (вони лишаються після виходу; спільнота «Люнен 🇩🇪» показала 5 уже покинутих підгруп як «joined», і шлях спільноти просив посилання без вступу → 403).
+
+## 3.24.134 — 2026-12-15 — Описи підгруп у шляху спільноти (Claude Code)
+
+- Шлях спільноти (3.24.126) наживо: «Українці Альмерії | Corazón Ucraniano» — вступ у спільноту, 9 підгруп, підходять 2; вступ у «Дошка оголошень» (407) → посилання 401 → вихід. За ніч описи підгруп власних спільнот (3.24.131) дали ~40 посилань без жодного вступу.
+- `listCommunitySubgroupsViaCdp` віддає `desc`; `processCommunityCandidate` передає посилання з описів усіх підгруп (`forwardSubgroupDescription`), а для вступу бере найбільшу підходящу без власного посилання в описі. Якщо всі підходящі вже передані описом — `community_subgroup_forwarded` без вступу в підгрупу.
