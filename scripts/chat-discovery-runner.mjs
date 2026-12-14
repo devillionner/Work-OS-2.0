@@ -25,7 +25,7 @@ import { JOINED_GROUPS_PER_STEP, recordDiscoverySourceOutcome, hydrateDiscoveryS
 import { TELEGRAM_PARALLEL_TABS, knownTelegramPeer, openTelegramWebSessions, rememberTelegramPeer, restoreTelegramPeerDirectory, restoreTelegramResolveBudget, scanTelegramGroupForInvites, searchTelegramPublicGroups, setTelegramChatListPeers, telegramChatListAge, telegramPeerDirectorySnapshot, telegramResolveBudgetSnapshot } from './telegram-web-cdp.mjs';
 import { MAX_REVISIT_GROUPS, isGroupScanDue, parseScanMemory, productiveGroupsDue, rememberScannedGroups } from './telegram-group-memory.mjs';
 import { VIBER_ENV_REASON_TEXT, cancelViberTask, runViberAndroid, viberActiveTask, viberPayloadFromTask } from './viber-android.mjs';
-import { searchFacebookPostsForInvites } from './facebook-discovery-cdp.mjs';
+import { searchFacebookGroupForInvites, searchFacebookGroups, searchFacebookPostsForInvites } from './facebook-discovery-cdp.mjs';
 import { readTelegramIdentityViaCdp, reloadTelegramTabViaCdp, sendTelegramAutopostViaCdp } from './telegram-autopost-cdp.mjs';
 import { estimateBackup, executeBackup, formatBytes } from './runner-transfer.mjs';
 import { readInstalledPackage, updateFromSite } from './runner-update.mjs';
@@ -1164,18 +1164,19 @@ async function harvestOwnWhatsappGroupInvites(job,cursor,total){
 // Знайдене йде в Work OS тим самим partial source_result, що й групи WhatsApp власника (курсор кроку Telegram не змінюється).
 let lastSourceStep=null;
 const facebookStateFile=join(dirname(statusFile),'facebook-discovery.json');
-const FACEBOOK_EVERY_MS=10*60_000;
-// Живий розбір 14.12: «chat.whatsapp.com Мюнхен» — 4 запрошення з 4 дописів, «Українці Мюнхен whatsapp» — 1 з 17, «група вайбер українці Варшава» — 0.
-const FACEBOOK_QUERY_TEMPLATES=['chat.whatsapp.com {place}','chat.whatsapp.com українці {place}','invite.viber.com {place}'];
-function facebookQueries(seedData){
+const FACEBOOK_EVERY_MS=5*60_000;
+// Для кожного міста: свіжі дописи «chat.whatsapp.com {місто}», потім пошук груп «Українці {місто}» і пошук усередині 4 найбільших
+// публічних груп (від 5 тис.) за «chat.whatsapp.com» та «invite.viber.com» (замір 14.12: Прага — 8 публічних груп 100–357 тис.).
+const FACEBOOK_GROUPS_PER_PLACE=4;
+const FACEBOOK_GROUP_MIN_MEMBERS=5000;
+const FACEBOOK_GROUP_REVISIT_MS=7*24*60*60_000;
+const FACEBOOK_IN_GROUP_QUERIES=['chat.whatsapp.com','invite.viber.com'];
+function facebookPlaces(seedData){
   const cities=[...(seedData?.cities||[])].filter(city=>String(city?.uk||city?.name||'').trim())
     .sort((a,b)=>Number(b.population||0)-Number(a.population||0));
-  const places=[...new Set(cities.map(city=>String(city.uk||city.name).trim()))];
-  const queries=[];
-  for(const template of FACEBOOK_QUERY_TEMPLATES)for(const place of places)queries.push({query:template.replace('{place}',place),place});
-  return queries;
+  return [...new Set(cities.map(city=>String(city.uk||city.name).trim()))];
 }
-function readFacebookState(){try{return {cursor:0,at:0,until:0,...JSON.parse(readFileSync(facebookStateFile,'utf8'))};}catch{return {cursor:0,at:0,until:0};}}
+function readFacebookState(){const empty={cursor:0,phase:0,pending:[],groupsSeen:{},at:0,until:0};try{return {...empty,...JSON.parse(readFileSync(facebookStateFile,'utf8'))};}catch{return empty;}}
 const FACEBOOK_BLOCK_MS={facebook_not_authenticated:60*60_000,facebook_checkpoint:24*60*60_000};
 function facebookDue(){
   if(!runControl.active||!runPlan||runPlan.runId!==runControl.runId||!lastSourceStep||lastSourceStep.runId!==runControl.runId)return false;
@@ -1189,27 +1190,57 @@ setInterval(()=>{
 async function handleFacebookSourceTask(task){
   if(!facebookDue()||task.runId!==runControl.runId)return;
   const state=readFacebookState();
-  const queries=facebookQueries(runPlan.seedData);
-  if(!queries.length)return;
-  const index=(Number(state.cursor)||0)%queries.length;
-  const {query,place}=queries[index];
-  setStatus('working',`Автопошук: Facebook «${query}»`);
-  const found=await searchFacebookPostsForInvites({cdpBaseUrl:whatsappCdp,query});
+  const places=facebookPlaces(runPlan.seedData);
+  if(!places.length)return;
+  const place=places[(Number(state.cursor)||0)%places.length];
+  let label='';
+  let found;
+  const next={...state,at:Date.now(),until:0,reason:''};
+  if(state.pending.length){
+    const item=state.pending[0];
+    label=`група «${item.title}» · ${item.query}`;
+    setStatus('working',`Автопошук: Facebook, ${label}`);
+    found=await searchFacebookGroupForInvites({cdpBaseUrl:whatsappCdp,groupUrl:item.url,query:item.query});
+    if(found.kind==='result'){next.pending=state.pending.slice(1);found.place=item.place;found.query=`Facebook-група «${item.title}»`;found.sourceUrl=item.url;}
+  }else if(!state.phase){
+    const query=`chat.whatsapp.com ${place}`;
+    label=`«${query}»`;
+    setStatus('working',`Автопошук: Facebook ${label}`);
+    found=await searchFacebookPostsForInvites({cdpBaseUrl:whatsappCdp,query});
+    if(found.kind==='result'){next.phase=1;found.place=place;found.query=`Facebook · ${query}`;}
+  }else{
+    const query=`Українці ${place}`;
+    label=`групи «${query}»`;
+    setStatus('working',`Автопошук: Facebook, ${label}`);
+    const groups=await searchFacebookGroups({cdpBaseUrl:whatsappCdp,query});
+    if(groups.kind!=='result')found=groups;
+    else{
+      const seen=Object.fromEntries(Object.entries(state.groupsSeen||{}).filter(([,at])=>Date.now()-Number(at)<FACEBOOK_GROUP_REVISIT_MS));
+      const picked=groups.groups.filter(group=>group.public&&Number(group.members)>=FACEBOOK_GROUP_MIN_MEMBERS&&!seen[group.url]).slice(0,FACEBOOK_GROUPS_PER_PLACE);
+      for(const group of picked)seen[group.url]=Date.now();
+      next.groupsSeen=seen;
+      next.pending=picked.flatMap(group=>FACEBOOK_IN_GROUP_QUERIES.map(query=>({url:group.url,title:group.title,query,place})));
+      next.phase=0;next.cursor=(Number(state.cursor)||0)+1;
+      console.log(`Facebook groups «${query}»: ${groups.groups.length} found, ${picked.length} to search inside.`);
+      writeStateFile(facebookStateFile,next);
+      return;
+    }
+  }
   if(found.kind!=='result'){
     const waitMs=FACEBOOK_BLOCK_MS[found.reason]||30*60_000;
     writeStateFile(facebookStateFile,{...state,at:Date.now(),until:Date.now()+waitMs,reason:found.reason});
     console.warn(`Facebook source: ${found.reason}${found.detail?' ('+found.detail+')':''}, next try at ${clockText(Date.now()+waitMs)}.`);
     return;
   }
-  writeStateFile(facebookStateFile,{cursor:index+1,at:Date.now(),until:0,reason:''});
-  console.log(`Facebook source «${query}»: ${found.posts} post(s), ${found.invites.length} invite link(s).`);
+  writeStateFile(facebookStateFile,next);
+  console.log(`Facebook source ${label}: ${found.posts} post(s), ${found.invites.length} invite link(s).`);
   if(!found.invites.length||!lastSourceStep)return;
   const sources=found.invites.map(invite=>({
-    sourceUrl:invite.url||('https://www.facebook.com/search/posts/?q='+encodeURIComponent(query)),
-    sourceTitle:('Facebook · '+query).slice(0,180),
-    query:('Facebook · '+query).slice(0,500),
-    seedLabel:String(place).slice(0,180),
-    context:String(place).slice(0,180),
+    sourceUrl:found.sourceUrl||('https://www.facebook.com/search/posts/?q='+encodeURIComponent(found.query)),
+    sourceTitle:String(found.query).slice(0,180),
+    query:String(found.query).slice(0,500),
+    seedLabel:String(found.place).slice(0,180),
+    context:String(found.place).slice(0,180),
     text:(invite.text+'\n'+invite.link).slice(0,45000),
   }));
   for(let start=0;start<sources.length;start+=10){

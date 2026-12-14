@@ -533,6 +533,8 @@ export async function searchTelegramPublicGroups(session, query, { limit = 6 } =
 }
 
 const RESOLVE_FAIL_LIMIT = 5;
+const RESOLVE_COOLDOWN_MS = 60 * 60_000;
+let resolveCooldownUntil = 0;
 let resolveFailStreak = 0;
 // Тим самим посиланням (resolveUsername) автопост Telegram відкриває чати власника, а ліміт у Telegram один на акаунт: автопошук
 // вичерпав його за ніч сотнями вступлених груп, і автопост теж не відкрив би чатів. Автопошуку — не більше 150 посилань на добу (Київ);
@@ -598,6 +600,8 @@ export async function scanTelegramGroupForInvites(session, { username, title = '
     if (typed.unavailable) return { kind: 'blocked', reason: 'telegram_search_unavailable' };
     opened = await session.openSearchResult(username);
   }
+  // Посилання на паузі (Telegram щойно обмежив resolveUsername): група — наступного разу, крок іде далі (пошук нових груп не чекає).
+  if (!opened && Date.now() < resolveCooldownUntil) return { kind: 'result', status: 'deferred', username, title, invites: [] };
   if (!opened) {
     if (resolveBudget.day !== kyivDayNow()) { resolveBudget.day = kyivDayNow(); resolveBudget.used = 0; }
     // Бюджет вичерпано: цю групу — наступного разу (не позначається переглянутою), а крок іде далі групами зі списку чатів.
@@ -611,11 +615,15 @@ export async function scanTelegramGroupForInvites(session, { username, title = '
     // групи: крок зупиняється (runner сам повторить за 30/60/120/240 хв), ці групи не позначаються переглянутими.
     if (opened) resolveFailStreak = 0;
     else if (++resolveFailStreak >= RESOLVE_FAIL_LIMIT) {
+      // 14.12 (3.24.116): замість зупинки всього кроку на 30–240 хв — година без посилань; групи, що потребують посилання, відкладаються.
       resolveFailStreak = 0;
-      return { kind: 'blocked', reason: 'telegram_search_throttled' };
+      resolveCooldownUntil = Date.now() + RESOLVE_COOLDOWN_MS;
+      return { kind: 'result', status: 'deferred', username, title, invites: [] };
     }
   }
-  if (!opened) return { kind: 'result', status: 'not_found', username, title, invites: [] };
+  // Посилання не відкрило групу: це майже завжди ліміт Telegram, а не зникла група (14.12: 1082 справжні групи стали «not_found»).
+  // Група не позначається переглянутою — наступна партія спробує знову.
+  if (!opened) return { kind: 'result', status: 'deferred', username, title, invites: [] };
   if (classifyTelegramSearchStatus(opened.status) !== 'group') return { kind: 'result', status: 'not_group', username, title: opened.title, invites: [] };
   const chat = await session.readOpenChat();
   // «Apply to join group» обмежує лише писання: історію такої групи часто видно й без вступу (2026-12-12: «Українці в Чехії»,
