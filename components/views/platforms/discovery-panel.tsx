@@ -10,6 +10,7 @@ import { Hint } from '@/components/ui/hint';
 import { Input } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { Surface } from '@/components/ui/surface';
+import { DiscoverySources } from './discovery-sources';
 import type { DiscoveryCandidate, DiscoveryDecision } from '@/lib/chat-discovery/domain';
 import type { DiscoveryPlatform } from '@/lib/chat-discovery/public-web';
 import type { LocalDiscoveryPreview } from '@/lib/chat-discovery/local-preview';
@@ -528,6 +529,8 @@ export function DiscoveryPanel({
             <span>У черзі на WhatsApp <b className="font-mono font-normal text-ink">{queuedCount(localPreview, Date.now())}/{SOURCE_TARGET_QUEUE}</b></span>
           </span></Hint></p>
       </section>
+
+      <DiscoverySources candidates={localPreview.candidates} />
 
       <section className="flex flex-col gap-3" aria-label="Кандидати">
         <div className="flex flex-wrap items-center justify-between gap-2">

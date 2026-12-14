@@ -1,8 +1,9 @@
-export const APP_VERSION = '3.24.123';
+export const APP_VERSION = '3.24.124';
 export const APP_RELEASE_DATE = '2026-12-14';
 
 // User-facing copy only. Keep each note short and plain; technical details belong in docs and commits.
 export const APP_CHANGES = [
+  '«Знайти чати» показує блок «Джерела»: скільки WhatsApp-кандидатів дали групи Telegram, твої групи WhatsApp, підгрупи спільнот і Facebook, і скільки з них цільових.',
   'Автопошук переглядає підгрупи твоїх спільнот WhatsApp: вступає у відкриті українські від 300 учасників, бере посилання й передає на звичайну перевірку; без посилання — виходить.',
   'Автопошук вступає в групи WhatsApp для перевірки до 30 разів на годину, а не на добу; якщо WhatsApp обмежить вступи — година паузи.',
   'Запрошення з українськомовних груп тепер приймаються, навіть якщо слова «Україна» поруч немає: раніше такі посилання з твоїх Telegram-груп і Facebook відкидались.',
