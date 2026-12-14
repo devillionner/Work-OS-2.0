@@ -317,7 +317,7 @@ export function isLikelyUkrainianCommunity(value: string): boolean {
   const text = value.toLocaleLowerCase('uk-UA').normalize('NFKC');
   const ukrainianSignal = /(україн|украин|ukrain|🇺🇦)/u.test(text);
   if (!ukrainianSignal) return false;
-  const spamSignal = /(crypto|крипт|bitcoin|forex|casino|казино|betting|ставк[аи]|dating|знакомств|знайомств|escort|ескорт|onlyfans|adult|18\+|nft|airdrop|signals?\b|binary options)/u.test(text);
+  const spamSignal = /(crypto|(?<!\p{L})крипт|bitcoin|forex|casino|казино|betting|(?<!\p{L})ставк[аи]|dating|знакомств|знайомств|escort|ескорт|onlyfans|adult|18\+|nft|airdrop|signals?\b|binary options)/u.test(text);
   return !spamSignal;
 }
 
