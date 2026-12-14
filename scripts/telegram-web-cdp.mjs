@@ -353,10 +353,24 @@ export class TelegramWebSession {
   // тож openSearchResult її не знаходить. Відкриваємо глибоким посиланням, як автопост: повне перезавантаження вкладки
   // (лише читання, без вступу; емуляція фокуса й розміру вікна лишаються на цьому CDP-сеансі).
   async openByUsername(username) {
+    const opened = await this.openByHash(`?tgaddr=${encodeURIComponent(`tg://resolve?domain=${username}`)}`, username);
+    // Номер чату з адреси — щоб наступного разу відкрити групу без посилання (див. openByPeer).
+    if (opened?.peerId) rememberTelegramPeer(username, opened.peerId, opened.title);
+    return opened;
+  }
+
+  // Групу, в якій акаунт уже є, Telegram Web відкриває за її номером (`#-100…`) з власного списку чатів — без resolveUsername,
+  // тобто без денного ліміту посилань (живий розбір 14.12: «Харків Немишлянський» відкрилась одразу, коли посилання вже не працювали).
+  async openByPeer(peerId, username = '') {
+    const opened = await this.openByHash(String(peerId), username);
+    return opened && opened.peerId === String(peerId) ? opened : null;
+  }
+
+  async openByHash(hash, username) {
     await this.paced();
     await this.client.send('Page.navigate', { url: 'about:blank' });
     await this.wait(300);
-    await this.client.send('Page.navigate', { url: `https://web.telegram.org/a/#?tgaddr=${encodeURIComponent(`tg://resolve?domain=${username}`)}` });
+    await this.client.send('Page.navigate', { url: `https://web.telegram.org/a/#${hash}` });
     const startedAt = Date.now();
     while (Date.now() - startedAt < 25_000) {
       await this.wait(700);
@@ -368,6 +382,7 @@ export class TelegramWebSession {
             status:(h?.querySelector('.status, .group-status')?.innerText||'').trim().slice(0,80)};})()`);
       } catch { continue; }
       if (!state || /tgaddr/.test(state.url)) continue;
+      const peerId = (/#(-?[1-9]\d*)/.exec(state.url) || [])[1] || '';
       // Шапка з'являється раніше за її кнопки (пошук у чаті): коротка пауза, як після кліку в результатах пошуку.
       if (state.title && state.status) {
         // Кнопка пошуку в чаті з'являється пізніше за шапку, іноді й за 2,5 с (тоді скан давав search_unavailable).
@@ -377,12 +392,44 @@ export class TelegramWebSession {
             .some(b=>/search|пошук|поиск/iu.test(b.getAttribute('aria-label')||b.title||''))`).catch(() => false);
           if (ready && waited >= 1_000) break;
         }
-        return { username, title: state.title, status: state.status };
+        return { username, title: state.title, status: state.status, peerId };
       }
       // Посилання оброблено, а чат не відкрився (адреса без номера чату): такого username немає.
-      if (state.ready && !/#-?[1-9]\d*/.test(state.url) && Date.now() - startedAt > 10_000) return null;
+      if (state.ready && !peerId && Date.now() - startedAt > 10_000) return null;
     }
     return null;
+  }
+
+  // Список чатів акаунта (основний і «Архів»): номер і назва кожної групи. Прокрутка без кліків по чатах — лише читання.
+  async readChatListPeers() {
+    const peers = new Map();
+    const collect = async () => {
+      let lastHeight = -1;
+      for (let index = 0; index < 400; index++) {
+        this.checkStop();
+        const page = await this.evaluate(`(()=>{const list=[...document.querySelectorAll('#LeftColumn .chat-list')].find(l=>l.offsetParent);
+          if(!list)return null;
+          const rows=[...list.querySelectorAll('.ListItem.Chat')].map(row=>[row.querySelector('[data-peer-id]')?.getAttribute('data-peer-id')||'',
+            (row.querySelector('.fullName')?.innerText||'').trim().slice(0,180)]);
+          const before=list.scrollTop;list.scrollTop+=list.clientHeight*0.9;
+          return {rows,end:list.scrollTop===before,height:list.scrollHeight};})()`);
+        if (!page) return;
+        for (const [peerId, title] of page.rows) if (/^-\d+$/.test(peerId) && title) peers.set(peerId, title);
+        if (page.end) {
+          if (page.height === lastHeight) return;
+          lastHeight = page.height;
+          await this.wait(1_200);
+        } else await this.wait(250);
+      }
+    };
+    await this.client.send('Page.navigate', { url: 'https://web.telegram.org/a/' });
+    await this.wait(6_000);
+    await collect();
+    const archive = await this.click(`document.querySelector('#LeftColumn .chat-item-archive')`);
+    if (archive) { await this.wait(1_500); await collect(); }
+    await this.client.send('Page.navigate', { url: 'https://web.telegram.org/a/' });
+    await this.wait(3_000);
+    return [...peers.entries()];
   }
 
   readOpenChat() {
@@ -493,10 +540,49 @@ let resolveFailStreak = 0;
 const RESOLVE_DAILY_BUDGET = 150;
 const resolveBudget = { day: '', used: 0 };
 const kyivDayNow = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Kyiv' });
+export function telegramResolveBudgetSnapshot() { return { ...resolveBudget }; }
+export function restoreTelegramResolveBudget(saved) {
+  if (saved && typeof saved.day === 'string' && Number.isFinite(saved.used)) { resolveBudget.day = saved.day; resolveBudget.used = saved.used; }
+}
+
+// Номери груп акаунта: за @іменем (записується після кожного відкриття посиланням) і за назвою (зі списку чатів).
+const peerDirectory = { byUsername: new Map(), byTitle: new Map(), titlesAt: 0 };
+export function normalizeTelegramTitle(title) {
+  return String(title || '').toLowerCase().normalize('NFKC').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+function rememberTelegramPeer(username, peerId, title = '') {
+  if (!username || !/^-\d+$/.test(String(peerId))) return;
+  peerDirectory.byUsername.set(String(username).toLowerCase(), String(peerId));
+  if (title) peerDirectory.byTitle.set(normalizeTelegramTitle(title), String(peerId));
+}
+export function setTelegramChatListPeers(entries, at = Date.now()) {
+  const counts = new Map();
+  for (const [, title] of entries) { const key = normalizeTelegramTitle(title); counts.set(key, (counts.get(key) || 0) + 1); }
+  // Дві групи з однаковою назвою — жодну не відкриваємо за назвою (можна потрапити не туди).
+  for (const [peerId, title] of entries) { const key = normalizeTelegramTitle(title); if (key && counts.get(key) === 1) peerDirectory.byTitle.set(key, String(peerId)); }
+  peerDirectory.titlesAt = at;
+}
+export function telegramPeerDirectorySnapshot() {
+  return { byUsername: [...peerDirectory.byUsername], byTitle: [...peerDirectory.byTitle], titlesAt: peerDirectory.titlesAt };
+}
+export function restoreTelegramPeerDirectory(saved) {
+  if (!saved) return;
+  for (const [key, value] of Array.isArray(saved.byUsername) ? saved.byUsername : []) peerDirectory.byUsername.set(String(key), String(value));
+  for (const [key, value] of Array.isArray(saved.byTitle) ? saved.byTitle : []) peerDirectory.byTitle.set(String(key), String(value));
+  peerDirectory.titlesAt = Number(saved.titlesAt) || 0;
+}
+export function telegramChatListAge(now = Date.now()) { return now - peerDirectory.titlesAt; }
+function knownTelegramPeer(username, title) {
+  return peerDirectory.byUsername.get(String(username).toLowerCase()) || (title ? peerDirectory.byTitle.get(normalizeTelegramTitle(title)) : '') || '';
+}
 
 // Opens one public group WITHOUT joining and collects the WhatsApp invites (and Viber links) posted in it.
 export async function scanTelegramGroupForInvites(session, { username, title = '' }) {
-  let opened = await session.openSearchResult(username);
+  // Група зі списку чатів акаунта — за номером, без пошуку й без посилання (ліміт resolveUsername не витрачається).
+  const peerId = knownTelegramPeer(username, title);
+  let opened = peerId ? await session.openByPeer(peerId, username) : null;
+  if (opened) rememberTelegramPeer(username, peerId);
+  if (!opened) opened = await session.openSearchResult(username);
   // Nothing in the panel yet (a «joined»/revisit step searches nothing of its own), so look the chat up.
   // Telegram's global search matches a bare word against chat TITLES; only «@handle» resolves the username
   // itself. Searching the bare handle is why every joined-group step came back not_found (167 of 177 in the
@@ -514,7 +600,8 @@ export async function scanTelegramGroupForInvites(session, { username, title = '
   }
   if (!opened) {
     if (resolveBudget.day !== kyivDayNow()) { resolveBudget.day = kyivDayNow(); resolveBudget.used = 0; }
-    if (resolveBudget.used >= RESOLVE_DAILY_BUDGET) return { kind: 'blocked', reason: 'telegram_resolve_budget' };
+    // Бюджет вичерпано: цю групу — наступного разу (не позначається переглянутою), а крок іде далі групами зі списку чатів.
+    if (resolveBudget.used >= RESOLVE_DAILY_BUDGET) return { kind: 'result', status: 'deferred', username, title, invites: [] };
     resolveBudget.used += 1;
     await session.paced();
     opened = await session.openByUsername(username);

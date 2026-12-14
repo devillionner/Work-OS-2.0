@@ -50,7 +50,7 @@ const leftPattern = /(?:you (?:left|are no longer a participant)|ви (?:вий�
 const joinedViaInvitePattern = /(?:you (?:joined|were added) (?:via|using|through) (?:an? )?(?:invite|invitation|invite link)|joined (?:via|using) (?:the )?(?:group )?invite|ви приєдналися за (?:посиланням[- ]?)?запрошенням|вы присоединились по (?:ссылке[- ]?)?приглашени[юя])/iu;
 // Never a target even with a Ukrainian audience (operator decision 2026-10-02): religious communities and
 // prayer groups. Checked against the group's own name/description only. Mirrors NON_TARGET_GROUP_PATTERN.
-const nonTargetGroupPattern = /(?:церк|церков|храм|парафі|приход|монастир|монастыр|православн|католиц|греко-?католи|біблі|библи|молит(?:в|ов)|богослуж|єпарх|епарх|проповід|пропове|church|parish|bible|prayer|monaster|orthodox|catholic)/iu;
+const nonTargetGroupPattern = /(?:церк|церков|храм|парафі|приход|монастир|монастыр|православн|католиц|греко-?католи|біблі|библи|молит(?:в|ов)|богослуж|єпарх|епарх|проповід|пропове|church|parish|bible|prayer|monaster|orthodox|catholic|екскурс|экскурс|турагент|туроператор|турфірм|турфирм|(?<!\p{L})тур(?:и|ы)(?!\p{L})|excursion|sightseeing|tour\s*(?:agency|operator|guide))/iu;
 const spamPattern = /(?:crypto|(?<!\p{L})крипт|bitcoin|forex|casino|казино|betting|(?<!\p{L})ставк[аи]|dating|знакомств|знайомств|escort|ескорт|onlyfans|adult|18\+|nft|airdrop|signals?\b|binary options)/iu;
 const ukrainianAudiencePattern = /(?:україн(?:ц|ськ)|украин(?:ц|ск)|ukrainians?|ukraińcy|ukrajinci|ucraineni|oekraïners|🇺🇦|\bвпо\b|біженц|переселенц)/iu;
 const foreignAudiencePattern = /(?:\bisrael(?:i|is)?\b|ізраїл|израил|ישרא|\bhebrew\b|іврит|иврит)/iu;

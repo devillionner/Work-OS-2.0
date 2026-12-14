@@ -287,7 +287,7 @@ export function evaluateDiscoveryCandidate(input: {
 }
 
 // Group names that are never targets even with a Ukrainian audience: religious communities and prayer groups.
-export const NON_TARGET_GROUP_PATTERN = /(?:церк|церков|храм|парафі|приход|монастир|монастыр|православн|католиц|греко-?католи|біблі|библи|молит(?:в|ов)|богослуж|єпарх|епарх|проповід|пропове|church|parish|bible|prayer|monaster|orthodox|catholic)/iu;
+export const NON_TARGET_GROUP_PATTERN = /(?:церк|церков|храм|парафі|приход|монастир|монастыр|православн|католиц|греко-?католи|біблі|библи|молит(?:в|ов)|богослуж|єпарх|епарх|проповід|пропове|church|parish|bible|prayer|monaster|orthodox|catholic|екскурс|экскурс|турагент|туроператор|турфірм|турфирм|(?<!\p{L})тур(?:и|ы)(?!\p{L})|excursion|sightseeing|tour\s*(?:agency|operator|guide))/iu;
 
 export function inferDiscoveryTopicMatch(name: string, sources: DiscoverySource[]): DiscoveryCandidate['topicMatch'] {
   const raw = [name, ...sources.map((source) => source.context)].join(' ');

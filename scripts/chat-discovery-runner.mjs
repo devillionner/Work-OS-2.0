@@ -22,7 +22,7 @@ import {
   toWhatsAppWebInviteUrl,
 } from './whatsapp-web-cdp.mjs';
 import { JOINED_GROUPS_PER_STEP, recordDiscoverySourceOutcome, hydrateDiscoverySourceFeedback, telegramGroupDiscoveryPlan, telegramGroupSource } from './chat-discovery-source-crawl.mjs';
-import { TELEGRAM_PARALLEL_TABS, openTelegramWebSessions, scanTelegramGroupForInvites, searchTelegramPublicGroups } from './telegram-web-cdp.mjs';
+import { TELEGRAM_PARALLEL_TABS, openTelegramWebSessions, restoreTelegramPeerDirectory, restoreTelegramResolveBudget, scanTelegramGroupForInvites, searchTelegramPublicGroups, setTelegramChatListPeers, telegramChatListAge, telegramPeerDirectorySnapshot, telegramResolveBudgetSnapshot } from './telegram-web-cdp.mjs';
 import { MAX_REVISIT_GROUPS, isGroupScanDue, parseScanMemory, productiveGroupsDue, rememberScannedGroups } from './telegram-group-memory.mjs';
 import { VIBER_ENV_REASON_TEXT, cancelViberTask, runViberAndroid, viberActiveTask, viberPayloadFromTask } from './viber-android.mjs';
 import { readTelegramIdentityViaCdp, reloadTelegramTabViaCdp, sendTelegramAutopostViaCdp } from './telegram-autopost-cdp.mjs';
@@ -867,6 +867,14 @@ async function crawlTelegramGroupStep(step,local,onGroupSource=null,onProgress=n
   outcome.tabs=sessions.length;
   if(sessions.length<opened.requestedTabs)console.log(`Telegram: ${sessions.length} of ${opened.openTabs} open tab(s) usable — scanning with ${sessions.length}.`);
   try{
+    // Раз на добу — номери груп зі списку чатів акаунта: такі групи відкриваються без посилання (див. scanTelegramGroupForInvites).
+    if(step.kind!=='search'&&telegramChatListAge()>TELEGRAM_CHAT_LIST_MAX_AGE_MS){
+      try{
+        const peers=await sessions[0].readChatListPeers();
+        if(peers.length){setTelegramChatListPeers(peers);saveTelegramPeerDirectory();}
+        console.log(`Telegram: chat list read — ${peers.length} group(s) can be opened without a link.`);
+      }catch(error){if(error?.name==='TelegramStopped')throw error;console.warn(`Telegram: chat list not read (${error instanceof Error?error.message:String(error)}).`);}
+    }
     const scanned=readScannedGroups();
     let groups;
     if(step.kind==='search'){
@@ -920,6 +928,7 @@ async function crawlTelegramGroupStep(step,local,onGroupSource=null,onProgress=n
           aborted=true;
           return;
         }
+        if(scan.status==='deferred'){outcome.deferred=(outcome.deferred||0)+1;continue;}
         outcome.scannedGroups.push(group.username);
         // A group that could not be read at all (gone, join request only) counts as holding no invites, so
         // it falls back to the long cooldown instead of a daily revisit.
@@ -1149,6 +1158,33 @@ async function harvestOwnWhatsappGroupInvites(job,cursor,total){
   noteDiscoveryProgress(String(job.runId),(p)=>({sources:p.sources+sources.length,active:true}));
 }
 
+// Відкладений крок Telegram (див. handleRunSourceStep): час повтору — у файлі, сам повтор — таймер, що повертає крок у чергу.
+const telegramHoldFile=join(dirname(statusFile),'telegram-discovery-hold.json');
+let telegramRetryTimer=null;
+function readTelegramHold(){
+  try{const hold=JSON.parse(readFileSync(telegramHoldFile,'utf8'));return Number.isFinite(hold?.until)?hold:null;}catch{return null;}
+}
+function clearTelegramHold(){try{unlinkSync(telegramHoldFile);}catch{}}
+// Денний бюджет посилань (telegram-web-cdp.mjs) живе у файлі: без цього кожен перезапуск runner (оновлення) давав ще 150.
+const telegramResolveBudgetFile=join(dirname(statusFile),'telegram-resolve-budget.json');
+try{restoreTelegramResolveBudget(JSON.parse(readFileSync(telegramResolveBudgetFile,'utf8')));}catch{}
+function saveTelegramResolveBudget(){writeStateFile(telegramResolveBudgetFile,telegramResolveBudgetSnapshot());saveTelegramPeerDirectory();}
+const telegramPeersFile=join(dirname(statusFile),'telegram-peers.json');
+const TELEGRAM_CHAT_LIST_MAX_AGE_MS=24*60*60_000;
+try{restoreTelegramPeerDirectory(JSON.parse(readFileSync(telegramPeersFile,'utf8')));}catch{}
+function saveTelegramPeerDirectory(){writeStateFile(telegramPeersFile,telegramPeerDirectorySnapshot());}
+function deferTelegramStep(job,hold,fresh=false){
+  const at=new Date(hold.until).toLocaleTimeString('uk-UA',{timeZone:'Europe/Kyiv',hour:'2-digit',minute:'2-digit'});
+  if(fresh)console.warn(`Telegram source: ${hold.reason}, retry ${hold.attempt+1} of the same step at ${at} (Kyiv); the queue stays free meanwhile.`);
+  const short=TELEGRAM_RETRY_LABELS[hold.reason]||'Telegram тимчасово не відповідає';
+  sendLive(liveWs,{type:'source_progress',process:'discovery_run',runId:job.runId,activity:`${short} — продовжу сам о ${at}`});
+  if(telegramRetryTimer)clearTimeout(telegramRetryTimer);
+  telegramRetryTimer=setTimeout(()=>{
+    telegramRetryTimer=null;
+    if(runControl.active&&runControl.runId===job.runId&&liveWs&&liveWs.readyState===WebSocket.OPEN)enqueueTask(liveWs,'discovery_run_source',job);
+  },Math.max(1_000,hold.until-Date.now()+1_000));
+}
+
 async function handleRunSourceStep(job){
   if(!runControl.active||runControl.runId!==job.runId)return;
   hydrateDiscoverySourceFeedback(job.feedback||{});
@@ -1176,30 +1212,34 @@ async function handleRunSourceStep(job){
   // Each group's invites go to the DO right away (partial: cursor unchanged, the step stays in flight).
   const streamed=new Set();
   // Збій Telegram, який минає сам (пошук не відповідає, обмеження акаунта, вкладка зависла), більше не ставить партію на
-  // паузу до ручного «Продовжити»: runner сам чекає й повторює той самий крок (13.12 партія простояла так 18 годин).
+  // паузу до ручного «Продовжити»: runner сам повторює той самий крок (13.12 партія простояла так 18 годин).
   // Пауза лишається лише там, де потрібна людина (вхід у Telegram, немає вкладки), або коли повтори вичерпано.
-  let crawled;
-  for(let attempt=0;;attempt++){
-    crawled=await crawlTelegramGroupStep(step,{runId:job.runId},(source,username)=>{
-      streamed.add(String(username).toLowerCase());
-      sendLive(liveWs,{type:'source_result',process:'discovery_run',runId:job.runId,partial:true,
-        batch:{nextCursor:cursor,searched:1,done:false,totalTasks:plan.length},sources:[source],scannedGroups:[username]});
-    },sendStepProgress);
-    if(!crawled.blockedReason)break;
+  // 14.12: очікування повтору всередині задачі тримало чергу runner до 4 годин — автопост Telegram стояв, Viber і оновлення
+  // runner чекали (17:18–17:40). Тепер крок відкладається таймером, задача відпускає чергу, а час повтору лежить у файлі
+  // (перезапуск runner не скидає очікування і не б'є Telegram одразу знову).
+  const hold=readTelegramHold();
+  if(hold&&hold.until>Date.now()){deferTelegramStep(job,hold);return;}
+  const crawled=await crawlTelegramGroupStep(step,{runId:job.runId},(source,username)=>{
+    streamed.add(String(username).toLowerCase());
+    sendLive(liveWs,{type:'source_result',process:'discovery_run',runId:job.runId,partial:true,
+      batch:{nextCursor:cursor,searched:1,done:false,totalTasks:plan.length},sources:[source],scannedGroups:[username]});
+  },sendStepProgress);
+  saveTelegramResolveBudget();
+  if(crawled.blockedReason){
+    const attempt=hold&&hold.reason===crawled.blockedReason&&hold.cursor===cursor?hold.attempt+1:0;
     const waitMs=telegramBlockRetryMs(crawled.blockedReason,attempt);
-    if(waitMs===null)break;
-    const at=new Date(Date.now()+waitMs).toLocaleTimeString('uk-UA',{timeZone:'Europe/Kyiv',hour:'2-digit',minute:'2-digit'});
-    console.warn(`Telegram source: ${crawled.blockedReason}, retry ${attempt+1} of the same step at ${at} (Kyiv).`);
-    const short=TELEGRAM_RETRY_LABELS[crawled.blockedReason]||'Telegram тимчасово не відповідає';
-    setStatus('working',`Автопошук: ${short} — продовжу сам о ${at}`);
-    sendLive(liveWs,{type:'source_progress',process:'discovery_run',runId:job.runId,activity:`${short} — продовжу сам о ${at}`});
-    const until=Date.now()+waitMs;
-    while(Date.now()<until){
-      if(!runControl.active||runControl.runId!==job.runId)return;
-      await sleep(5000);
+    if(waitMs!==null){
+      const next={until:Date.now()+waitMs,reason:crawled.blockedReason,attempt,cursor};
+      writeStateFile(telegramHoldFile,next);
+      // Групи, переглянуті до збою без запрошень, позначаються одразу — інакше повтор кроку відкривав би їх знову.
+      const quiet=crawled.scannedGroups.filter(username=>!streamed.has(String(username).toLowerCase()));
+      if(quiet.length)sendLive(liveWs,{type:'source_result',process:'discovery_run',runId:job.runId,partial:true,
+        batch:{nextCursor:cursor,searched:quiet.length,done:false,totalTasks:plan.length},sources:[],scannedGroups:quiet});
+      deferTelegramStep(job,next,true);
+      return;
     }
-    if(!runControl.active||runControl.runId!==job.runId)return;
-  }
+    clearTelegramHold();
+  }else if(hold)clearTelegramHold();
   const unstreamedGroups=crawled.scannedGroups.filter(username=>!streamed.has(String(username).toLowerCase()));
   if(crawled.blockedReason){
     // Stop instead of hammering Telegram; the cursor stays on this step, so «Продовжити» resumes it.
