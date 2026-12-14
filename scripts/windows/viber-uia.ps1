@@ -21,7 +21,7 @@
 # Важливо: Viber НЕ віддає через UIA назву чату (ні в шапці, ні в списку, ні в перегляді фото): ця команда нічого не знає про те, який чат відкрито.
 # Тому вона не вирішує, КУДИ писати; запобіжник «це саме потрібний чат» (OCR шапки) мусить бути окремим і до `send`/`preview-send`.
 param(
-    [Parameter(Mandatory = $true)][ValidateSet('status', 'info', 'window', 'geometry', 'messages', 'set-text', 'clear', 'send', 'search', 'search-clear', 'open-row', 'attach', 'preview', 'preview-caption', 'preview-send', 'preview-close', 'scroll-bottom', 'wheel', 'dismiss', 'open-link', 'close-popup', 'leave-search', 'open-notes', 'launch', 'foreground')][string]$Command,
+    [Parameter(Mandatory = $true)][ValidateSet('status', 'info', 'window', 'geometry', 'messages', 'set-text', 'clear', 'send', 'search', 'search-clear', 'open-row', 'attach', 'preview', 'preview-caption', 'preview-send', 'preview-close', 'scroll-bottom', 'wheel', 'dismiss', 'open-link', 'close-popup', 'leave-search', 'open-notes', 'launch', 'foreground', 'paste-image')][string]$Command,
     [string]$TextBase64 = '',
     [string]$ExpectBase64 = '',
     [string]$Button = 'OK',
@@ -131,7 +131,7 @@ public class VU {
 # Контроль фокусу: команди, що щось змінюють у Viber, не мають забирати активне вікно в людини (Viber може бути на іншому робочому столі, і Windows
 # перемкне екран). Активне вікно до дії порівнюється з активним після неї; зміну віддаємо у відповіді (focusStolen), і адаптер зупиняється.
 $fgBefore = [VU]::GetForegroundWindow()
-$mutating = @('set-text', 'clear', 'send', 'search', 'search-clear', 'open-row', 'attach', 'preview-caption', 'preview-send', 'preview-close', 'scroll-bottom', 'wheel', 'dismiss', 'open-link', 'close-popup', 'leave-search', 'open-notes') -contains $Command
+$mutating = @('set-text', 'clear', 'send', 'search', 'search-clear', 'open-row', 'attach', 'preview-caption', 'preview-send', 'preview-close', 'scroll-bottom', 'wheel', 'dismiss', 'open-link', 'close-popup', 'leave-search', 'open-notes', 'paste-image') -contains $Command
 $AE = [System.Windows.Automation.AutomationElement]
 $Walker = [System.Windows.Automation.TreeWalker]::RawViewWalker
 
@@ -684,6 +684,35 @@ switch ($Command) {
         if (-not $plus) { Reply @{ ok = $false; reason = 'viber_desktop_attach_missing' } }
         [void](ClickNode $plus)
         Reply @{ ok = $true }
+    }
+    'paste-image' {
+        # Фото вставкою з буфера обміну (3.24.110): вікно вибору файла у Windows власника підміняє rustyfiles (2026-12-14), його вікно стає
+        # поверх усього й не має полів Win32. Картинка кладеться в буфер, поле отримує «Paste» з контекстного меню (без активації вікна),
+        # Viber відкриває той самий перегляд фото з підписом. Буфер людини зберігається й повертається.
+        if ($popups.Count -gt 0) { Reply @{ ok = $false; reason = 'viber_desktop_dialog'; popups = $popups } }
+        if (-not $conversationOpen) { Reply @{ ok = $false; reason = 'viber_desktop_no_conversation' } }
+        $file = FromB64 $TextBase64
+        if (-not $file -or -not (Test-Path -LiteralPath $file)) { Reply @{ ok = $false; reason = 'image_missing' } }
+        Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+        $saved = @{}
+        try { $old = [Windows.Forms.Clipboard]::GetDataObject(); if ($old) { foreach ($f in $old.GetFormats($false)) { try { $saved[$f] = $old.GetData($f) } catch { } } } } catch { }
+        $img = $null
+        $ok = $false
+        try {
+            $img = [System.Drawing.Image]::FromFile($file)
+            $data = New-Object Windows.Forms.DataObject
+            $data.SetImage($img)
+            [Windows.Forms.Clipboard]::SetDataObject($data, $true)
+            $ok = FieldMenu $composer 'Paste'
+            Start-Sleep -Milliseconds 700
+        } finally {
+            try {
+                if ($saved.Count) { $d = New-Object Windows.Forms.DataObject; foreach ($k in $saved.Keys) { try { $d.SetData($k, $saved[$k]) } catch { } }; [Windows.Forms.Clipboard]::SetDataObject($d, $true) }
+                else { [Windows.Forms.Clipboard]::Clear() }
+            } catch { }
+            if ($img) { $img.Dispose() }
+        }
+        Reply @{ ok = $ok; reason = $(if ($ok) { '' } else { 'paste_menu_missing' }) }
     }
     'preview' {
         $closeRect = RectOf $previewClose

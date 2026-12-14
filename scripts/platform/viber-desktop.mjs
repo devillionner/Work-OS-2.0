@@ -648,14 +648,13 @@ async function verifyPreviewTarget(name) {
 async function sendPhoto(name, caption, media, guard, step) {
   const image = await writeImage(media);
   try {
-    step('photo', 'відкриваю вибір файла');
-    const clicked = await actInConversation('attach', []);
-    if (!clicked.ok) throw new DesktopStop('send_ui_unavailable', 'before', `кнопка вкладення: ${clicked.reason || ''}`);
-    const dlg = await dialog('find', ['-WaitSeconds', '10'], 20_000);
-    if (!dlg.found) throw new DesktopStop('send_ui_unavailable', 'before', 'діалог «Send a file» не відкрився');
+    // 3.24.110: фото — вставкою з буфера обміну, а не через «+» і вікно вибору файла. У Windows власника це вікно підміняє rustyfiles
+    // (2026-12-14): воно стає поверх усього, забирає фокус і не має полів Win32, тож пробні відправки падали `send_ui_unavailable`.
+    // Вставка відкриває той самий перегляд фото з підписом (перевірено в «My Notes»), буфер людини повертається.
+    step('photo', 'вставляю фото');
     guard();
-    const picked = await dialog('pick', ['-Path', image.file], 20_000);
-    if (!picked.ok) throw new DesktopStop('send_ui_unavailable', 'before', `вибір файла: ${picked.reason || ''}`);
+    const pasted = await actInConversation('paste-image', ['-TextBase64', b64(image.file)], 30_000);
+    if (!pasted.ok) throw new DesktopStop('send_ui_unavailable', 'before', `вставка фото: ${pasted.reason || ''}`);
     const preview = await waitFor(() => uia('preview'), (p) => p.ok && p.previewOpen, 20_000, 700, guard);
     if (!preview) {
       await dialog('cancel', [], 10_000).catch(() => {});
