@@ -718,7 +718,7 @@ async function processLocalPreflight(task){
     return deferLocalPreflight(task,'direct_join_error',pre);
   }
   // Рахується лише справжній новий вступ або заявка на вступ (2026-12-14: повтори й недійсні посилання з'їли 25 із 30).
-  if(!joinedPrior&&(joined.kind==='result'&&joined.result?.membershipState==='joined'||joined.groupId||joined.reason==='approval_required'))noteDiscoveryJoin();
+  if(!joinedPrior&&(joined.kind==='result'&&joined.result?.membershipState==='joined'||joined.groupId||joined.reason==='approval_required'))noteDiscoveryJoin(task.link||task.candidateId);
   task=addDiscoveryStageTime(task,'joinAndInspectMs',Date.now()-joinStartedAt);
   if(joined.kind!=='result'){
     // approval_required: the direct WhatsApp API has no "request to join" call, only instant join —
@@ -766,12 +766,23 @@ function resolveRunSourcePlan(runId){
 const DISCOVERY_JOIN_DAILY_LIMIT=30;
 const discoveryJoinsFile=join(dirname(statusFile),'discovery-joins.json');
 const kyivDay=at=>new Date(at).toLocaleDateString('en-CA',{timeZone:'Europe/Kyiv'});
-function discoveryJoinsToday(){
-  try{const stored=JSON.parse(readFileSync(discoveryJoinsFile,'utf8'));return stored.day===kyivDay(Date.now())?Number(stored.count)||0:0;}
-  catch{return 0;}
+// Кожна група — один раз на добу: заявку в групу зі схваленням runner повторює кілька разів (2026-12-14: 6 «вступів» за дві групи).
+function readDiscoveryJoins(){
+  try{
+    const stored=JSON.parse(readFileSync(discoveryJoinsFile,'utf8'));
+    if(stored.day!==kyivDay(Date.now()))return {keys:[],extra:0};
+    return {keys:Array.isArray(stored.keys)?stored.keys.map(String):[],extra:Array.isArray(stored.keys)?Number(stored.extra)||0:Number(stored.count)||0};
+  }catch{return {keys:[],extra:0};}
 }
-function noteDiscoveryJoin(){
-  writeStateFile(discoveryJoinsFile,{day:kyivDay(Date.now()),count:discoveryJoinsToday()+1});
+function discoveryJoinsToday(){
+  const stored=readDiscoveryJoins();
+  return stored.keys.length+stored.extra;
+}
+function noteDiscoveryJoin(key){
+  const stored=readDiscoveryJoins();
+  const id=String(key||'');
+  if(id&&stored.keys.includes(id))return;
+  writeStateFile(discoveryJoinsFile,{day:kyivDay(Date.now()),keys:[...stored.keys,id||String(Date.now())],extra:stored.extra});
 }
 function nextKyivMidnightMs(){
   const today=kyivDay(Date.now());
