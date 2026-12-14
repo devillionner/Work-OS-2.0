@@ -1202,12 +1202,13 @@ async function handleFacebookSourceTask(task){
     setStatus('working',`Автопошук: Facebook, ${label}`);
     found=await searchFacebookGroupForInvites({cdpBaseUrl:whatsappCdp,groupUrl:item.url,query:item.query});
     if(found.kind==='result'){next.pending=state.pending.slice(1);found.place=item.place;found.query=`Facebook-група «${item.title}»`;found.sourceUrl=item.url;}
-  }else if(!state.phase){
-    const query=`chat.whatsapp.com ${place}`;
+  }else if((Number(state.phase)||0)<2){
+    // Фаза 0 — дописи із запрошеннями WhatsApp, фаза 1 — Viber (окремого джерела Viber, крім Facebook, немає).
+    const query=`${state.phase?'invite.viber.com':'chat.whatsapp.com'} ${place}`;
     label=`«${query}»`;
     setStatus('working',`Автопошук: Facebook ${label}`);
     found=await searchFacebookPostsForInvites({cdpBaseUrl:whatsappCdp,query});
-    if(found.kind==='result'){next.phase=1;found.place=place;found.query=`Facebook · ${query}`;}
+    if(found.kind==='result'){next.phase=(Number(state.phase)||0)+1;found.place=place;found.query=`Facebook · ${query}`;}
   }else{
     const query=`Українці ${place}`;
     label=`групи «${query}»`;

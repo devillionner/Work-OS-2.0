@@ -55,7 +55,7 @@ export async function previewTelegramDiscoveryText(
   const platforms:DiscoveryPlatform[]=input.withViber===true?['whatsapp','viber']:['whatsapp'];
   const containsInvite=(input.withViber===true?/chat\.whatsapp\.com|invite\.viber\.com|chats\.viber\.com|vb\.me/iu:/chat\.whatsapp\.com/iu).test(normalized);
   if(containsInvite&&(!sourceTitle||!isScanSourceUrl(sourceUrl))){
-    throw new DiscoveryError('Для Telegram-скану із запрошеннями потрібні назва чату та коректне посилання на Telegram-джерело.');
+    throw new DiscoveryError('Для скану із запрошеннями потрібні назва чату та коректне посилання на джерело (Telegram, WhatsApp чи Facebook).');
   }
   // 'telegram_scanned' (not 'telegram_global'): sourceTitle here is the real title of the Telegram
   // group the runner opened and scanned, not a search-engine snippet — it counts as factual evidence
@@ -566,7 +566,8 @@ function boundedText(value:unknown,max:number){return typeof value==='string'?va
 // Джерело скану: група Telegram або (з 2026-12-14) власна група WhatsApp, з якої runner лише читає запрошення.
 function isScanSourceUrl(value:string){
   if(isTelegramUrl(value))return true;
-  try{const url=new URL(value);return url.protocol==='https:'&&url.hostname.toLowerCase()==='web.whatsapp.com';}
+  // Facebook (3.24.117): дописи й групи, з яких runner бере запрошення; до цього всі джерела Facebook відкидались.
+  try{const url=new URL(value);const host=url.hostname.toLowerCase();return url.protocol==='https:'&&(host==='web.whatsapp.com'||host==='facebook.com'||host.endsWith('.facebook.com'));}
   catch{return false;}
 }
 function isTelegramUrl(value:string){
