@@ -20,8 +20,8 @@ import {
   sendWhatsappAutopostViaCdp,
   checkWhatsappWaitingInviteViaCdp,
   toWhatsAppWebInviteUrl,
-  joinCommunitySubgroupViaCdp, listUnjoinedSubgroupsViaCdp, querySubgroupSizesViaCdp, subgroupNameLooksNonTarget,
-  requestCommunitySubgroupViaCdp, checkCommunitySubgroupRequestsViaCdp } from './whatsapp-web-cdp.mjs';
+  joinCommunitySubgroupViaCdp, joinCommunityViaInviteCdp, listCommunitySubgroupsViaCdp, listUnjoinedSubgroupsViaCdp, querySubgroupSizesViaCdp,
+  subgroupNameLooksNonTarget, requestCommunitySubgroupViaCdp, checkCommunitySubgroupRequestsViaCdp } from './whatsapp-web-cdp.mjs';
 import { JOINED_GROUPS_PER_STEP, recordDiscoverySourceOutcome, hydrateDiscoverySourceFeedback, telegramGroupDiscoveryPlan, telegramGroupSource } from './chat-discovery-source-crawl.mjs';
 import { TELEGRAM_PARALLEL_TABS, knownTelegramPeer, openTelegramWebSessions, rememberTelegramPeer, restoreTelegramPeerDirectory, restoreTelegramResolveBudget, scanTelegramGroupForInvites, searchTelegramPublicGroups, setTelegramChatListPeers, telegramChatListAge, telegramChatListGroups, telegramPeerDirectorySnapshot, telegramResolveBudgetSnapshot } from './telegram-web-cdp.mjs';
 import { MAX_REVISIT_GROUPS, isGroupScanDue, parseScanMemory, productiveGroupsDue, rememberScannedGroups } from './telegram-group-memory.mjs';
@@ -681,6 +681,8 @@ async function processLocalPreflight(task){
   if(pre.reason==='invalid_whatsapp_link'){
     return completeLocalPreflight(task,{decision:'unavailable',reasonCodes:['invalid_whatsapp_link'],result:pre});
   }
+  // Запрошення на спільноту: сама спільнота — не ціль, але її підгрупа може бути (3.24.124).
+  if(pre.chatType==='community')return processCommunityCandidate(task,pre);
   // approvalRequired is screened against member-count/topic/community below like any other candidate —
   // only once those pass does the join attempt run, which sends the request instead of giving up
   // immediately (operator decision 2026-10-05): see qualifyLocalResult's membershipState 'pending' case.
@@ -761,6 +763,124 @@ async function processLocalPreflight(task){
   return qualifyLocalResult(task,result);
 }
 
+// ── Запрошення на спільноту WhatsApp (3.24.124) ──
+// Сама спільнота не ціль (писати можна лише в її підгрупи), але підгрупа від 300 учасників — може бути. Список підгруп WhatsApp
+// дає тільки учаснику спільноти (не учаснику mexFetchAllSubgroups відповідає 403 Forbidden — перевірено 2026-12-14), тому:
+// до вступу — відсів за даними запрошення (тема, українська ознака, є хоч одна підгрупа, крім групи оголошень, без схвалення);
+// потім вступ у спільноту → підгрупи з розмірами → найбільша відкрита підходяща (від 300, назва не нецільова й з українською
+// ознакою) → вступ у неї → посилання-запрошення → у Work OS як окреме запрошення (як підгрупи спільнот власника). Підгрупа не
+// підійшла чи посилання немає — вихід із неї. Зі спільноти runner не виходить: інші її підгрупи потім перебирає щоденний
+// конвеєр підгруп (wa-subgroups.json). Обидва вступи рахуються в ліміт 30 на годину.
+function communityReject(task,pre,reasonCodes,extra={}){
+  return completeLocalPreflight(task,{decision:'rejected',reasonCodes,result:{...pre,...extra},leftAfterCheck:false});
+}
+function communitySubgroupFits(sub,communityName){
+  const name=`${sub.subject||''} ${communityName||''}`;
+  return !sub.defaultSubgroup&&!sub.hiddenSubgroup&&!sub.suspended&&!sub.approval&&!sub.error
+    &&Number(sub.size)>=DISCOVERY_MIN_MEMBERS&&Number(sub.size)<=18000
+    &&!subgroupNameLooksNonTarget(name)&&looksUkrainianName(name);
+}
+async function processCommunityCandidate(task,pre){
+  const parent=String(pre.groupId||'').trim();
+  const communityName=String(pre.observedName||task.name||'').trim();
+  const evidence=`${communityName}\n${pre.description||''}`;
+  // Відсів до вступу: лише дані запрошення (queryGroupInvite), без жодної дії в WhatsApp.
+  if(pre.topicMatch==='mismatch')return communityReject(task,pre,['community_not_supported','topic_mismatch']);
+  if(Number.isFinite(pre.subgroupCount)&&pre.subgroupCount<2)return communityReject(task,pre,['community_no_fit_subgroup']);
+  if(!pre.alreadyMember){
+    if(pre.approvalRequired)return communityReject(task,pre,['community_not_supported','approval_required']);
+    if(pre.topicMatch!=='match'&&!looksUkrainianName(evidence))return communityReject(task,pre,['community_not_supported','unknown_topic_match']);
+  }
+  if(!parent||!pre.inviteCode)return deferLocalPreflight(task,'community_identity_missing',pre);
+  // Знайдену підгрупу можна передати Work OS лише разом із курсором кроку Telegram (як роблять інші джерела між кроками).
+  if(!lastSourceStep||String(lastSourceStep.runId)!==String(task.runId||'')){
+    releaseRunCandidate(task,Date.now()+5*60_000);
+    return 'local_task';
+  }
+  // Чи вступив у спільноту саме runner (зараз або в попередній спробі цієї перевірки), а не власник раніше.
+  let joinedByRunner=task.checkpoint?.result?.communityJoined===true;
+  let joinedCommunityNow=false;
+  if(!pre.alreadyMember){
+    const joinWait=discoveryJoinWaitMs(2);
+    if(joinWait>0){
+      const until=Date.now()+joinWait;
+      console.log(`WhatsApp: join limit (${DISCOVERY_JOINS_PER_HOUR}/hour or WhatsApp pause) — community check waits until ${clockText(until)}.`);
+      setStatus('working',`Автопошук: ліміт вступів у WhatsApp — перевірки продовжаться о ${clockText(until)}, групи Telegram переглядаються далі`);
+      releaseRunCandidate(task,until,until);
+      return 'local_task';
+    }
+    if(!await localRunStillActive(task))return 'local_wait';
+    setStatus('working',`Автопошук: вступ у спільноту WhatsApp «${communityName}», щоб побачити її підгрупи`);
+    const joinStartedAt=Date.now();
+    const joined=await joinCommunityViaInviteCdp({code:pre.inviteCode,parent},{cdpBaseUrl:whatsappCdp}).catch(()=>({kind:'blocked',reason:'community_join_error'}));
+    task=addDiscoveryStageTime(task,'joinAndInspectMs',Date.now()-joinStartedAt);
+    const value=joined.kind==='result'?joined.value||{}:{status:joined.reason||'community_join_error'};
+    if(/rate.?overlimit|\b429\b|too.?many|rate.?limit/i.test(JSON.stringify(value)))pauseDiscoveryJoins(DISCOVERY_JOIN_WINDOW_MS,'WhatsApp limited community joins');
+    // Як і для груп: рахується справжній вступ або відповідь, після якої вступ міг відбутися.
+    if(value.status==='joined'&&!value.already||value.status==='membership_not_confirmed'||value.gid)noteDiscoveryJoin(task.link||task.candidateId);
+    if(value.status!=='joined'){
+      console.warn(`WhatsApp community join not confirmed: ${value.status}${value.code?' — '+value.code:''}`);
+      if(/not-authorized|forbidden|\b40[13]\b|gone|not-found|\b404\b|\b410\b/i.test(String(value.code||''))){
+        return completeLocalPreflight(task,{decision:'unavailable',reasonCodes:['community_not_supported','join_not_confirmed'],
+          result:{...pre,status:'failed',reason:'join_not_confirmed'}});
+      }
+      return deferLocalPreflight(task,'community_join_not_confirmed',{...pre,communityJoined:Boolean(value.gid||value.status==='membership_not_confirmed')});
+    }
+    joinedCommunityNow=!value.already;
+    joinedByRunner=true;
+  }
+  const listed=await listCommunitySubgroupsViaCdp(parent,{cdpBaseUrl:whatsappCdp}).catch(()=>({kind:'blocked',reason:'evaluate_failed'}));
+  const list=listed.kind==='result'&&listed.value?.status==='ok'&&Array.isArray(listed.value.subgroups)?listed.value.subgroups:null;
+  if(!list){
+    console.warn(`WhatsApp community «${communityName}»: subgroups unavailable (${listed.value?.error||listed.reason||listed.value?.status||'?'}).`);
+    return deferLocalPreflight(task,'community_subgroups_unavailable',{...pre,communityJoined:joinedByRunner});
+  }
+  const fitting=list.filter(sub=>communitySubgroupFits(sub,communityName)).sort((a,b)=>Number(b.size)-Number(a.size));
+  console.log(`WhatsApp community «${communityName}»: ${list.length} subgroup(s) — `
+    +list.filter(sub=>!sub.defaultSubgroup).map(sub=>`«${String(sub.subject).slice(0,40)}» ${sub.size??'?'}${sub.approval?' approval':''}${sub.joined?' joined':''}${sub.error?' '+sub.error:''}`).join(', ')
+    +`; fitting: ${fitting.length}.`);
+  const joinedNote=joinedByRunner?['community_joined']:[];
+  const base={...pre,status:'inspected',communityJoined:joinedByRunner,joinedThisAttempt:joinedCommunityNow,
+    subgroups:list.filter(sub=>!sub.defaultSubgroup).slice(0,20).map(sub=>({subject:sub.subject,size:sub.size,approval:sub.approval}))};
+  const pick=fitting[0];
+  if(!pick)return communityReject(task,base,['community_no_fit_subgroup',...joinedNote]);
+  // Підгрупа, де власник уже є (загальний чат, куди спільнота додає сама), — без нового вступу й без виходу з неї.
+  if(!pick.joined){
+    const joinWait=discoveryJoinWaitMs();
+    if(joinWait>0){
+      // Місце в годинному вікні зайняв інший вступ: спільнота вже наша, наступна спроба почне одразу з підгруп.
+      markRunCandidate({...task,checkpoint:{...task.checkpoint,result:{...pre,communityJoined:joinedByRunner}}});
+      releaseRunCandidate(task,Date.now()+joinWait,Date.now()+joinWait);
+      return 'local_task';
+    }
+    if(!await localRunStillActive(task))return 'local_wait';
+    noteDiscoveryJoin('subgroup:'+pick.id);
+  }
+  setStatus('working',`Автопошук: вступ у підгрупу «${pick.subject}» (спільнота «${communityName}»)`);
+  const joinedSub=await joinCommunitySubgroupViaCdp({id:pick.id,parent,alreadyJoined:pick.joined},{cdpBaseUrl:whatsappCdp})
+    .catch(()=>({kind:'blocked',reason:'evaluate_failed'}));
+  const value=joinedSub.kind==='result'?joinedSub.value||{}:{status:joinedSub.reason||'failed'};
+  if(/rate.?overlimit|\b429\b|too.?many|rate.?limit/i.test(JSON.stringify(value)))pauseDiscoveryJoins(DISCOVERY_JOIN_WINDOW_MS,'WhatsApp limited subgroup joins');
+  let outcome=value.status||'failed';
+  if(value.status==='joined'){
+    const fits=Number(value.size)>=DISCOVERY_MIN_MEMBERS&&value.canWrite;
+    if(fits&&value.code&&forwardSubgroupInvite(task.runId,{gid:value.gid||pick.id,subject:value.subject||pick.subject,size:value.size,code:value.code,parentSubject:communityName})){
+      outcome='sent';
+    }else{
+      outcome=!fits?(value.canWrite?'too_small':'cannot_write'):'no_invite_link';
+      if(!pick.joined){
+        const left=await leaveWhatsappGroupViaRuntime(value.gid||pick.id,{cdpBaseUrl:whatsappCdp}).catch(()=>({kind:'blocked'}));
+        if(left.kind!=='result')outcome+='+leave_failed';
+      }
+    }
+  }
+  markWaSubgroupDone(pick.id,{at:Date.now(),result:outcome,size:value.size||pick.size||0});
+  console.log(`WhatsApp community subgroup «${pick.subject}» (${value.size??pick.size} members): ${outcome}${value.code?'':value.codeError?' ('+value.codeError+')':''}.`);
+  const subResult={...base,communitySubgroup:{subject:value.subject||pick.subject,size:value.size??pick.size,outcome}};
+  if(outcome==='sent')return communityReject(task,subResult,['community_subgroup_forwarded',...joinedNote]);
+  return communityReject(task,subResult,['community_no_fit_subgroup',...joinedNote]);
+}
+
 function resolveRunSourcePlan(runId){
   if(localSourcePlan&&localSourcePlanRunId===runId)return localSourcePlan;
   if(!runPlan||runPlan.runId!==runId)throw new Error('source_plan_unavailable');
@@ -783,12 +903,14 @@ function readDiscoveryJoins(){
     return {joins,pausedUntil:Number(stored.pausedUntil)||0};
   }catch{return {joins:[],pausedUntil:0};}
 }
-function discoveryJoinWaitMs(){
+// slots — скільки вступів потрібно поспіль (спільнота + її підгрупа — 2): чекаємо, поки в годинному вікні звільниться стільки місць.
+function discoveryJoinWaitMs(slots=1){
   const stored=readDiscoveryJoins();
   if(stored.pausedUntil>Date.now())return stored.pausedUntil-Date.now();
   const recent=stored.joins.filter(item=>Date.now()-Number(item.at)<DISCOVERY_JOIN_WINDOW_MS).map(item=>Number(item.at)).sort((x,y)=>x-y);
-  if(recent.length<DISCOVERY_JOINS_PER_HOUR)return 0;
-  return recent[recent.length-DISCOVERY_JOINS_PER_HOUR]+DISCOVERY_JOIN_WINDOW_MS-Date.now()+30_000;
+  const free=DISCOVERY_JOINS_PER_HOUR-Math.max(1,Math.min(DISCOVERY_JOINS_PER_HOUR,Number(slots)||1));
+  if(recent.length<=free)return 0;
+  return recent[recent.length-free-1]+DISCOVERY_JOIN_WINDOW_MS-Date.now()+30_000;
 }
 function noteDiscoveryJoin(key){
   const stored=readDiscoveryJoins();
@@ -1233,6 +1355,25 @@ function looksUkrainianName(value){
   return /[їєґ]/u.test(text)||(/і/u.test(text)&&!/[ыэъё]/u.test(text))||/(україн|украин|ukrain|🇺🇦)/u.test(text);
 }
 function readWaSubgroups(){const empty={listedAt:0,items:[],sizes:{},done:{},at:0};try{return {...empty,...JSON.parse(readFileSync(waSubgroupsFile,'utf8'))};}catch{return empty;}}
+// Підгрупу, уже розібрану перевіркою запрошення на спільноту, щоденний конвеєр не бере вдруге.
+function markWaSubgroupDone(id,record){
+  const state=readWaSubgroups();
+  state.done={...state.done,[id]:record};
+  writeStateFile(waSubgroupsFile,state);
+}
+// Посилання на підгрупу йде в Work OS як звичайне запрошення (partial source_result: курсор кроку Telegram той самий).
+function forwardSubgroupInvite(runId,{gid,subject,size,code,parentSubject}){
+  if(!lastSourceStep||!liveOpen())return false;
+  const link='https://chat.whatsapp.com/'+code;
+  const community=String(parentSubject||'WhatsApp');
+  sendLive(liveWs,{type:'source_result',process:'discovery_run',runId,partial:true,
+    batch:{nextCursor:lastSourceStep.cursor,searched:0,done:false,totalTasks:lastSourceStep.total},scannedGroups:[],
+    sources:[{sourceUrl:'https://web.whatsapp.com/#'+encodeURIComponent(gid),sourceTitle:`Спільнота «${community}»`.slice(0,180),
+      query:'Підгрупи спільнот WhatsApp',seedLabel:String(parentSubject||subject).slice(0,180),context:`${subject} · спільнота «${community}»`.slice(0,700),
+      text:`${subject} (${size} учасників, підгрупа спільноти «${community}»)\n${link}`}]});
+  noteDiscoveryProgress(String(runId),(p)=>({sources:p.sources+1,active:true}));
+  return true;
+}
 function waSubgroupsDue(){
   if(!runControl.active||!lastSourceStep||lastSourceStep.runId!==runControl.runId)return false;
   return Date.now()>=(Number(readWaSubgroups().at)||0)+WA_SUBGROUPS_EVERY_MS;
@@ -1299,16 +1440,7 @@ async function handleWaSubgroupsTask(task){
 // запрошення, інакше вихід. Повертає підсумок для state.done.
 async function finishJoinedSubgroup(task,item,title,value){
   const fits=Number(value.size)>=DISCOVERY_MIN_MEMBERS&&value.canWrite;
-  if(fits&&value.code&&lastSourceStep){
-    const link='https://chat.whatsapp.com/'+value.code;
-    sendLive(liveWs,{type:'source_result',process:'discovery_run',runId:task.runId,partial:true,
-      batch:{nextCursor:lastSourceStep.cursor,searched:0,done:false,totalTasks:lastSourceStep.total},scannedGroups:[],
-      sources:[{sourceUrl:'https://web.whatsapp.com/#'+encodeURIComponent(value.gid||item.id),sourceTitle:`Спільнота «${item.parentSubject||'WhatsApp'}»`.slice(0,180),
-        query:'Підгрупи спільнот WhatsApp',seedLabel:String(item.parentSubject||title).slice(0,180),context:`${value.subject||title} · спільнота «${item.parentSubject}»`.slice(0,700),
-        text:`${value.subject||title} (${value.size} учасників, підгрупа спільноти «${item.parentSubject}»)\n${link}`}]});
-    noteDiscoveryProgress(String(task.runId),(p)=>({sources:p.sources+1,active:true}));
-    return 'sent';
-  }
+  if(fits&&value.code&&forwardSubgroupInvite(task.runId,{gid:value.gid||item.id,subject:value.subject||title,size:value.size,code:value.code,parentSubject:item.parentSubject}))return 'sent';
   let result=!fits?(value.canWrite?'too_small':'cannot_write'):'no_invite_link';
   const left=await leaveWhatsappGroupViaRuntime(value.gid||item.id,{cdpBaseUrl:whatsappCdp}).catch(()=>({kind:'blocked'}));
   if(left.kind!=='result')result+='+leave_failed';
@@ -1539,6 +1671,9 @@ async function handleRunSourceStep(job){
   };
   for(const warning of batch.warnings.slice(0,4))console.warn('Discovery source warning: '+String(warning?.query||'source')+' · '+String(warning?.reason||'unavailable'));
   sendSourceResult(job,batch,crawled.sources,unstreamedGroups);
+  // Проміжні результати інших джерел (підгрупи, Facebook, спільноти) шлють lastSourceStep.cursor як nextCursor — DO ставить
+  // його курсором Telegram; після завершеного кроку це вже наступний крок, а не початок щойно пройденого.
+  if(lastSourceStep&&lastSourceStep.runId===job.runId)lastSourceStep.cursor=Math.max(Number(lastSourceStep.cursor)||0,batch.nextCursor);
   noteDiscoveryProgress(String(job.runId),(p)=>({step:batch.nextCursor,total:plan.length,groups:p.groups+crawled.scannedGroups.length,
     sources:p.sources+crawled.sources.length+streamed.size,active:true}));
   console.log('Telegram source step: cursor '+batch.nextCursor+'/'+plan.length+', tabs '+(crawled.tabs||1)+', groups '+crawled.scannedGroups.length+', sources '+(crawled.sources.length+streamed.size)+', sourceMs '+(crawled.durationMs||0));

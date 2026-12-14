@@ -692,11 +692,12 @@ function candidateStatus(candidate:DiscoveryCandidate){
     // so every local-preview branch below must return based on preflightState, the authoritative
     // field everywhere else in this file (tabs, counts, archiving), never falling through to the
     // decision-based branches meant for server-tracked (non-local) candidates further down.
-    const reasons=(candidate.preflightReasonCodes?.length?candidate.preflightReasonCodes:candidate.reasonCodes).map(reasonLabel).join('; ');
+    const reasonCodes=candidate.preflightReasonCodes?.length?candidate.preflightReasonCodes:candidate.reasonCodes;
+    const reasons=reasonCodes.map(reasonLabel).join('; ');
     if(candidate.preflightState==='review')return {label:'Потрібне твоє рішення',detail:'Не всі критерії вдалося підтвердити автоматично: '+(reasons||'невідомо')+'. Відкрий чат у WhatsApp; якщо не підходить — «У нецільові». З групи автоматично не виходимо.',busy:false};
     if(candidate.preflightState==='skipped')return {label:'Пропущено',detail:'Причина: '+(reasons||'невідомо'),busy:false};
     if(candidate.preflightState==='unavailable')return {label:'Не вдалося перевірити',detail:'Причина: '+(reasons||'невідомо')+'. Це не висновок про нецільову аудиторію.',busy:false};
-    if(candidate.preflightState==='rejected')return {label:'Нецільовий',detail:'Причина: '+(reasons||'невідомо')+'. '+(candidate.leftAfterCheck?'Вихід із чату підтверджено.':candidate.membershipState==='joined'?'Вихід не підтверджено: '+reasonLabel(candidate.leaveReason||'leave_not_confirmed'):'Відсіяно до вступу.'),busy:false};
+    if(candidate.preflightState==='rejected')return {label:'Нецільовий',detail:'Причина: '+(reasons||'невідомо')+'. '+(candidate.leftAfterCheck?'Вихід із чату підтверджено.':reasonCodes.includes('community_joined')?'Runner лишається в спільноті: інші її підгрупи перевіряються окремо.':candidate.membershipState==='joined'?'Вихід не підтверджено: '+reasonLabel(candidate.leaveReason||'leave_not_confirmed'):'Відсіяно до вступу.'),busy:false};
     if(candidate.preflightState==='target')return {label:'Цільовий',detail:'Усі критерії підтверджені в WhatsApp. У Work OS ще не записано — натисни «Підтвердити».',busy:false};
     return {label:'У черзі на перевірку',detail:'Знайдено в Telegram: '+(candidate.sources?.[0]?.sourceTitle||'публічна група')+'. Runner перевірить запрошення в WhatsApp.',busy:candidate.preflightState==='queued'};
   }
@@ -790,6 +791,11 @@ function reasonLabel(value: string) {
     inactive_chat: 'чат неактивний',
     not_discussion_group: 'не груповий чат',
     community_not_supported: 'це спільнота, а не група',
+    community_no_fit_subgroup: 'у спільноті немає відкритої підгрупи від 300 учасників для українців',
+    community_subgroup_forwarded: 'це спільнота; її підгрупу передано окремим посиланням',
+    community_joined: 'runner вступив у спільноту, щоб побачити її підгрупи',
+    community_join_not_confirmed: 'вступ у спільноту не підтверджено',
+    community_subgroups_unavailable: 'WhatsApp не віддав список підгруп спільноти',
     access_unavailable: 'чат недоступний',
     qualification_unverified: 'не вдалося підтвердити всі критерії',
     fresh_join_history_unavailable: 'старі повідомлення недоступні після вступу — потрібна ручна перевірка',

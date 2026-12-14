@@ -140,6 +140,10 @@ export async function queryWhatsappInviteViaCdp(
             membershipApprovalMode:typeof info?.membershipApprovalMode==='boolean'?info.membershipApprovalMode:null,
             isParentGroup:info?.isParentGroup===true,
             id:String(info?.id?._serialized||info?.id||''),
+            // Спільнота: кількість підгруп (разом із групою оголошень) і чи власник уже в ній — список підгруп
+            // WhatsApp дає лише учаснику спільноти (mexFetchAllSubgroups не учаснику — 403 Forbidden, 2026-12-14).
+            numSubgroups:Number.isFinite(Number(info?.numSubgroups))?Number(info.numSubgroups):null,
+            alreadyMember:info?.isParentGroup===true&&Boolean(window.require?.('WAWebGroupMetadataCollection')?.get?.(String(info?.id?._serialized||info?.id||''))),
           };
         }catch(error){
           return {ok:false,name:String(error?.name||''),message:String(error?.message||error||'')};
@@ -186,6 +190,7 @@ export async function queryWhatsappInviteViaCdp(
         description,
         groupId:String(value.id||''),
         inviteCode,
+        ...(value.isParentGroup===true?{subgroupCount:value.numSubgroups,alreadyMember:value.alreadyMember===true}:{}),
       },
     };
   }finally{
@@ -2567,14 +2572,17 @@ export async function querySubgroupSizesViaCdp(items, { cdpBaseUrl } = {}) {
 /**
  * Вступ у відкриту підгрупу спільноти, де власник уже є. Повертає розмір, чи можна писати, і посилання-запрошення,
  * якщо WhatsApp дає його учаснику. Виходу тут немає: рішення приймає runner (leaveWhatsappGroupViaRuntime).
+ * alreadyJoined: власник уже в підгрупі (наприклад, загальний чат, куди спільнота додає сама) — лише розмір і посилання.
  */
-export async function joinCommunitySubgroupViaCdp({ id, parent }, { cdpBaseUrl } = {}) {
+export async function joinCommunitySubgroupViaCdp({ id, parent, alreadyJoined = false }, { cdpBaseUrl } = {}) {
   return evaluateInWhatsapp(cdpBaseUrl, `(async()=>{
     const W=window.require('WAWebWidFactory'),J=window.require('WAWebGroupJoinSubgroupJob'),T=window.require('WAWebGroupType');
     const GM=window.require('WAWebGroupMetadataCollection');
     const p=W.createWid(${JSON.stringify(String(parent))}),s=W.createWid(${JSON.stringify(String(id))});
-    try{await J.joinSubgroup({groupType:T.GroupType.LINKED_SUBGROUP,parentGroupId:p,subgroupId:s,request:false});}
-    catch(e){return {status:'join_failed',code:String(e?.status||e?.name||e?.message||e).slice(0,80)};}
+    if(!${JSON.stringify(Boolean(alreadyJoined))}){
+      try{await J.joinSubgroup({groupType:T.GroupType.LINKED_SUBGROUP,parentGroupId:p,subgroupId:s,request:false});}
+      catch(e){return {status:'join_failed',code:String(e?.status||e?.name||e?.message||e).slice(0,80)};}
+    }
     let meta=null;
     for(let i=0;i<24&&!meta;i++){await new Promise(r=>setTimeout(r,500));meta=GM.get(s);}
     if(!meta)return {status:'membership_not_confirmed'};
@@ -2656,6 +2664,76 @@ export async function checkCommunitySubgroupRequestsViaCdp(items, { cdpBaseUrl }
       }catch(e){out.push({id,status:'error',error:String(e?.status||e?.message||e).slice(0,60)});}
     }
     return out;
+  })()`);
+}
+
+/**
+ * Вступ у спільноту за запрошенням (chat.whatsapp.com/<код> на спільноту). WhatsApp додає учасника в групу оголошень,
+ * а часом і в загальний чат. Підтвердження — метадані спільноти в пам'яті вкладки (до 10 с).
+ */
+export async function joinCommunityViaInviteCdp({ code, parent }, { cdpBaseUrl, timeoutMs = 15_000 } = {}) {
+  return evaluateInWhatsapp(cdpBaseUrl, `(async()=>{
+    const invite=window.require('WAWebGroupInviteJob'),GM=window.require('WAWebGroupMetadataCollection');
+    const code=${JSON.stringify(String(code||''))},parent=${JSON.stringify(String(parent||''))};
+    if(!invite?.joinGroupViaInvite||!code)return {status:'join_unavailable'};
+    if(parent&&GM.get(parent))return {status:'joined',already:true};
+    // Той самий захист від другого вступу, що й у joinWhatsappInviteViaRuntime: незавершений вступ не повторюється.
+    const joins=window.__workOsDiscoveryJoins||(window.__workOsDiscoveryJoins=new Map());
+    let joining=joins.get(code);
+    if(!joining){joining=invite.joinGroupViaInvite(code);joins.set(code,joining);joining.catch(()=>{if(joins.get(code)===joining)joins.delete(code);});}
+    let gid='';
+    try{
+      const r=await Promise.race([joining,new Promise((_,reject)=>setTimeout(()=>reject(new Error('join_timeout')),${Math.max(3_000, Math.min(20_000, Number(timeoutMs) || 15_000))}))]);
+      gid=String(r?.gid?._serialized||r?.gid||'');
+    }catch(e){return {status:'join_failed',code:String(e?.status||e?.name||e?.message||e).slice(0,80)};}
+    for(let i=0;i<20&&parent&&!GM.get(parent);i++)await new Promise(r=>setTimeout(r,500));
+    return {status:parent&&GM.get(parent)?'joined':'membership_not_confirmed',gid};
+  })()`);
+}
+
+/**
+ * Підгрупи спільноти з розмірами — лише для учасника спільноти (не учаснику WhatsApp відповідає 403). Одразу після вступу
+ * список може ще не віддаватися: до 5 спроб із паузою 2 с. Розмір — querySubgroup (~0,3 с), до 30 підгруп.
+ * Повертає {status:'ok',subgroups:[{id,subject,defaultSubgroup,generalSubgroup,hiddenSubgroup,approval,joined,size,suspended,error}]}.
+ */
+export async function listCommunitySubgroupsViaCdp(parent, { cdpBaseUrl } = {}) {
+  return evaluateInWhatsapp(cdpBaseUrl, `(async()=>{
+    const W=window.require('WAWebWidFactory'),M=window.require('WAWebMexFetchAllSubgroupsJob'),Q=window.require('WAWebGroupQuerySubGroupsJob');
+    const GM=window.require('WAWebGroupMetadataCollection');
+    const parent=${JSON.stringify(String(parent || ''))};
+    const pw=W.createWid(parent);
+    const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+    let list=null,error='';
+    for(let attempt=0;attempt<5&&!list;attempt++){
+      const hint=GM.get(parent)?.joinedSubgroups?.[0];
+      try{
+        const r=await Promise.race([M.mexFetchAllSubgroups(pw,hint,'INTERACTIVE'),new Promise((_,reject)=>setTimeout(()=>reject(new Error('list_timeout')),8000))]);
+        list=Array.isArray(r)?r:Array.isArray(r?.subgroups)?r.subgroups:null;
+      }catch(e){error=String(e?.status||'')+' '+String(e?.message||e).slice(0,80);}
+      if(!list)await sleep(2000);
+    }
+    if(!list)return {status:'list_failed',error:error.trim()};
+    const hint=GM.get(parent)?.joinedSubgroups?.[0];
+    const out=[];
+    let sized=0;
+    for(const item of list){
+      const id=String(item?.id?._serialized||item?.id||'');
+      const row={id,subject:String(item?.subject||'').slice(0,180),defaultSubgroup:item?.defaultSubgroup===true,generalSubgroup:item?.generalSubgroup===true,
+        hiddenSubgroup:item?.hiddenSubgroup===true,approval:item?.membershipApprovalMode===true,joined:Boolean(id&&GM.get(id)),size:null,suspended:false,error:''};
+      if(id&&!row.defaultSubgroup&&!row.hiddenSubgroup&&sized<30){
+        sized++;
+        try{
+          const r=await Q.querySubgroup({anyJoinedSubgroupId:hint,parentGroupId:pw,subgroupId:W.createWid(id)});
+          row.size=Number(r?.size)||0;
+          if(typeof r?.membershipApprovalMode==='boolean')row.approval=r.membershipApprovalMode;
+          row.suspended=r?.suspended===true;
+          if(r?.subject)row.subject=String(r.subject).slice(0,180);
+        }catch(e){row.error=String(e?.status||e?.message||e).slice(0,60);}
+        await sleep(400);
+      }
+      out.push(row);
+    }
+    return {status:'ok',subgroups:out};
   })()`);
 }
 
