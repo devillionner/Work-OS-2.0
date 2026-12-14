@@ -1,8 +1,9 @@
-export const APP_VERSION = '3.24.107';
+export const APP_VERSION = '3.24.108';
 export const APP_RELEASE_DATE = '2026-12-14';
 
 // User-facing copy only. Keep each note short and plain; technical details belong in docs and commits.
 export const APP_CHANGES = [
+  '«Знайти чати» не позначає сотні живих Telegram-груп як «не знайдено», коли Telegram тимчасово перестає відкривати групи за посиланням: runner робить паузу й повторює сам.',
   'Автопошук не губить групу WhatsApp одразу після вступу: перевірка розміру й теми йде далі замість збою (нова версія WhatsApp Web).',
   '«Знайти чати» дочитує давнішу історію твоїх груп WhatsApp (по 25 груп щогодини) і бере звідти запрошення — чати не відкриваються, непрочитане лишається непрочитаним.',
   '«Знайти чати» швидше переглядає Telegram-групи: без окремого пошуку посилань Viber, який у 1280 групах не знайшов жодного.',

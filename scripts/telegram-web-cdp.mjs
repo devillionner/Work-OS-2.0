@@ -485,6 +485,9 @@ export async function searchTelegramPublicGroups(session, query, { limit = 6 } =
   return { kind: 'result', groups, expanded: Boolean(typed.expanded), rejected };
 }
 
+const RESOLVE_FAIL_LIMIT = 5;
+let resolveFailStreak = 0;
+
 // Opens one public group WITHOUT joining and collects the WhatsApp invites (and Viber links) posted in it.
 export async function scanTelegramGroupForInvites(session, { username, title = '' }) {
   let opened = await session.openSearchResult(username);
@@ -507,6 +510,14 @@ export async function scanTelegramGroupForInvites(session, { username, title = '
     await session.paced();
     opened = await session.openByUsername(username);
     if (opened && await session.floodVisible()) return { kind: 'blocked', reason: 'telegram_flood_wait' };
+    // 14.12: після сотень посилань Telegram знову мовчки перестав їх відкривати (адреса повертається на головну), і 1082 справжні
+    // групи (t.me: 700–9700 учасників) отримали тижневу паузу як «not_found». П'ять невдач посилання поспіль — це ліміт, а не зниклі
+    // групи: крок зупиняється (runner сам повторить за 30/60/120/240 хв), ці групи не позначаються переглянутими.
+    if (opened) resolveFailStreak = 0;
+    else if (++resolveFailStreak >= RESOLVE_FAIL_LIMIT) {
+      resolveFailStreak = 0;
+      return { kind: 'blocked', reason: 'telegram_search_throttled' };
+    }
   }
   if (!opened) return { kind: 'result', status: 'not_found', username, title, invites: [] };
   if (classifyTelegramSearchStatus(opened.status) !== 'group') return { kind: 'result', status: 'not_group', username, title: opened.title, invites: [] };
