@@ -487,6 +487,12 @@ export async function searchTelegramPublicGroups(session, query, { limit = 6 } =
 
 const RESOLVE_FAIL_LIMIT = 5;
 let resolveFailStreak = 0;
+// Тим самим посиланням (resolveUsername) автопост Telegram відкриває чати власника, а ліміт у Telegram один на акаунт: автопошук
+// вичерпав його за ніч сотнями вступлених груп, і автопост теж не відкрив би чатів. Автопошуку — не більше 150 посилань на добу (Київ);
+// далі крок чекає півночі (`telegram_resolve_budget`), решта ліміту лишається автопосту.
+const RESOLVE_DAILY_BUDGET = 150;
+const resolveBudget = { day: '', used: 0 };
+const kyivDayNow = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Kyiv' });
 
 // Opens one public group WITHOUT joining and collects the WhatsApp invites (and Viber links) posted in it.
 export async function scanTelegramGroupForInvites(session, { username, title = '' }) {
@@ -507,6 +513,9 @@ export async function scanTelegramGroupForInvites(session, { username, title = '
     opened = await session.openSearchResult(username);
   }
   if (!opened) {
+    if (resolveBudget.day !== kyivDayNow()) { resolveBudget.day = kyivDayNow(); resolveBudget.used = 0; }
+    if (resolveBudget.used >= RESOLVE_DAILY_BUDGET) return { kind: 'blocked', reason: 'telegram_resolve_budget' };
+    resolveBudget.used += 1;
     await session.paced();
     opened = await session.openByUsername(username);
     if (opened && await session.floodVisible()) return { kind: 'blocked', reason: 'telegram_flood_wait' };

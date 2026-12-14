@@ -970,6 +970,8 @@ const TELEGRAM_RETRY_SCHEDULE={
   telegram_flood_wait:[30,60,120,240],
 };
 function telegramBlockRetryMs(reason,attempt){
+  // Денний бюджет посилань автопошуку вичерпано: той самий крок — після півночі за Києвом, без паузи партії.
+  if(reason==='telegram_resolve_budget')return nextKyivMidnightMs()-Date.now()+5*60_000;
   const minutes=TELEGRAM_RETRY_SCHEDULE[reason]?.[attempt];
   return Number.isFinite(minutes)?minutes*60_000:null;
 }
@@ -979,6 +981,7 @@ const TELEGRAM_RETRY_LABELS={
   cdp_unavailable:'браузер runner не відповідає',
   telegram_search_throttled:'Telegram тимчасово обмежив пошук',
   telegram_flood_wait:'Telegram просить зачекати',
+  telegram_resolve_budget:'денний ліміт відкриття груп за посиланням вичерпано (решта — автопосту)',
 };
 const TELEGRAM_BLOCK_LABELS={
   telegram_search_throttled:'Telegram перестав повертати результати пошуку — автопошук зупинено, продовж за кілька годин',
