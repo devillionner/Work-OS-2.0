@@ -701,13 +701,15 @@ async function processLocalPreflight(task){
     expectedTarget:{...task.expectedTarget,name:pre.observedName||task.name}};
   // Do not perform a second join after a timeout if WhatsApp may have accepted it.
   if(!await localRunStillActive(task))return 'local_wait';
-  // Ліміт вступів на добу (Київ), рішення власника 2026-12-14: не більше 30, щоб WhatsApp не заблокував номер. Рахується
-  // кожна спроба вступу; після ліміту перевірки кандидатів чекають до півночі, а перегляд Telegram-груп іде далі.
+  // Ліміт вступів — 30 за будь-яку годину (рішення власника 2026-12-14 ввечері; було 30 на добу: «30 чатів не факт цільові, і день
+  // просраний»). Рахується кожна спроба вступу; після ліміту перевірки кандидатів чекають, поки найстаріший вступ вийде з години,
+  // а перегляд Telegram-груп іде далі. Якщо WhatsApp сам обмежив вступи — пауза вступів на годину.
   // Повтор для вже вступленої групи — не новий вступ: не рахується й не впирається в ліміт.
-  if(!joinedPrior&&discoveryJoinsToday()>=DISCOVERY_JOIN_DAILY_LIMIT){
-    const until=nextKyivMidnightMs();
-    console.log(`WhatsApp: daily join limit ${DISCOVERY_JOIN_DAILY_LIMIT} reached — candidate checks wait until Kyiv midnight.`);
-    setStatus('working',`Автопошук: на сьогодні вже ${DISCOVERY_JOIN_DAILY_LIMIT} вступів у WhatsApp — перевірки продовжаться після півночі, групи Telegram переглядаються далі`);
+  const joinWait=joinedPrior?0:discoveryJoinWaitMs();
+  if(joinWait>0){
+    const until=Date.now()+joinWait;
+    console.log(`WhatsApp: join limit (${DISCOVERY_JOINS_PER_HOUR}/hour or WhatsApp pause) — candidate checks wait until ${clockText(until)}.`);
+    setStatus('working',`Автопошук: ліміт вступів у WhatsApp — перевірки продовжаться о ${clockText(until)}, групи Telegram переглядаються далі`);
     releaseRunCandidate(task,until,until);
     return 'local_task';
   }
@@ -720,6 +722,8 @@ async function processLocalPreflight(task){
   }
   // Рахується лише справжній новий вступ або заявка на вступ (2026-12-14: повтори й недійсні посилання з'їли 25 із 30).
   if(!joinedPrior&&(joined.kind==='result'&&joined.result?.membershipState==='joined'||joined.groupId||joined.reason==='approval_required'))noteDiscoveryJoin(task.link||task.candidateId);
+  // WhatsApp сам обмежив вступи (rate-overlimit / 429 / «too many»): година без вступів, а не наступні спроби наосліп.
+  if(!joinedPrior&&/rate.?overlimit|\b429\b|too.?many|rate.?limit/i.test(JSON.stringify(joined||{})))pauseDiscoveryJoins(DISCOVERY_JOIN_WINDOW_MS,'WhatsApp limited joins');
   task=addDiscoveryStageTime(task,'joinAndInspectMs',Date.now()-joinStartedAt);
   if(joined.kind!=='result'){
     // approval_required: the direct WhatsApp API has no "request to join" call, only instant join —
@@ -766,26 +770,35 @@ function resolveRunSourcePlan(runId){
   return localSourcePlan;
 }
 
-const DISCOVERY_JOIN_DAILY_LIMIT=30;
+const DISCOVERY_JOINS_PER_HOUR=30;
+const DISCOVERY_JOIN_WINDOW_MS=60*60_000;
 const discoveryJoinsFile=join(dirname(statusFile),'discovery-joins.json');
 const kyivDay=at=>new Date(at).toLocaleDateString('en-CA',{timeZone:'Europe/Kyiv'});
-// Кожна група — один раз на добу: заявку в групу зі схваленням runner повторює кілька разів (2026-12-14: 6 «вступів» за дві групи).
+// {joins:[{key,at}], pausedUntil}. Кожна група рахується один раз на добу: заявку в групу зі схваленням runner повторює кілька разів.
 function readDiscoveryJoins(){
   try{
     const stored=JSON.parse(readFileSync(discoveryJoinsFile,'utf8'));
-    if(stored.day!==kyivDay(Date.now()))return {keys:[],extra:0};
-    return {keys:Array.isArray(stored.keys)?stored.keys.map(String):[],extra:Array.isArray(stored.keys)?Number(stored.extra)||0:Number(stored.count)||0};
-  }catch{return {keys:[],extra:0};}
+    const joins=(Array.isArray(stored.joins)?stored.joins:[]).filter(item=>Date.now()-Number(item?.at)<24*60*60_000);
+    return {joins,pausedUntil:Number(stored.pausedUntil)||0};
+  }catch{return {joins:[],pausedUntil:0};}
 }
-function discoveryJoinsToday(){
+function discoveryJoinWaitMs(){
   const stored=readDiscoveryJoins();
-  return stored.keys.length+stored.extra;
+  if(stored.pausedUntil>Date.now())return stored.pausedUntil-Date.now();
+  const recent=stored.joins.filter(item=>Date.now()-Number(item.at)<DISCOVERY_JOIN_WINDOW_MS).map(item=>Number(item.at)).sort((x,y)=>x-y);
+  if(recent.length<DISCOVERY_JOINS_PER_HOUR)return 0;
+  return recent[recent.length-DISCOVERY_JOINS_PER_HOUR]+DISCOVERY_JOIN_WINDOW_MS-Date.now()+30_000;
 }
 function noteDiscoveryJoin(key){
   const stored=readDiscoveryJoins();
-  const id=String(key||'');
-  if(id&&stored.keys.includes(id))return;
-  writeStateFile(discoveryJoinsFile,{day:kyivDay(Date.now()),keys:[...stored.keys,id||String(Date.now())],extra:stored.extra});
+  const id=String(key||'')||String(Date.now());
+  if(stored.joins.some(item=>item.key===id))return;
+  writeStateFile(discoveryJoinsFile,{joins:[...stored.joins,{key:id,at:Date.now()}],pausedUntil:stored.pausedUntil});
+}
+function pauseDiscoveryJoins(ms,why){
+  const stored=readDiscoveryJoins();
+  writeStateFile(discoveryJoinsFile,{...stored,pausedUntil:Date.now()+ms});
+  console.warn(`WhatsApp: joins paused until ${clockText(Date.now()+ms)} — ${why}.`);
 }
 function nextKyivMidnightMs(){
   const today=kyivDay(Date.now());
