@@ -702,14 +702,14 @@ async function processLocalPreflight(task){
   if(!await localRunStillActive(task))return 'local_wait';
   // Ліміт вступів на добу (Київ), рішення власника 2026-12-14: не більше 30, щоб WhatsApp не заблокував номер. Рахується
   // кожна спроба вступу; після ліміту перевірки кандидатів чекають до півночі, а перегляд Telegram-груп іде далі.
-  if(discoveryJoinsToday()>=DISCOVERY_JOIN_DAILY_LIMIT){
+  // Повтор для вже вступленої групи — не новий вступ: не рахується й не впирається в ліміт.
+  if(!joinedPrior&&discoveryJoinsToday()>=DISCOVERY_JOIN_DAILY_LIMIT){
     const until=nextKyivMidnightMs();
     console.log(`WhatsApp: daily join limit ${DISCOVERY_JOIN_DAILY_LIMIT} reached — candidate checks wait until Kyiv midnight.`);
     setStatus('working',`Автопошук: на сьогодні вже ${DISCOVERY_JOIN_DAILY_LIMIT} вступів у WhatsApp — перевірки продовжаться після півночі, групи Telegram переглядаються далі`);
     releaseRunCandidate(task,until,until);
     return 'local_task';
   }
-  noteDiscoveryJoin();
   let joined;
   const joinStartedAt=Date.now();
   try{joined=await joinWhatsappInviteViaRuntime(task,{cdpBaseUrl:whatsappCdp,timeoutMs:15000});}
@@ -717,6 +717,8 @@ async function processLocalPreflight(task){
     task=addDiscoveryStageTime(task,'joinAndInspectMs',Date.now()-joinStartedAt);
     return deferLocalPreflight(task,'direct_join_error',pre);
   }
+  // Рахується лише справжній новий вступ або заявка на вступ (2026-12-14: повтори й недійсні посилання з'їли 25 із 30).
+  if(!joinedPrior&&(joined.kind==='result'&&joined.result?.membershipState==='joined'||joined.groupId||joined.reason==='approval_required'))noteDiscoveryJoin();
   task=addDiscoveryStageTime(task,'joinAndInspectMs',Date.now()-joinStartedAt);
   if(joined.kind!=='result'){
     // approval_required: the direct WhatsApp API has no "request to join" call, only instant join —
