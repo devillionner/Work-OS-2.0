@@ -735,6 +735,8 @@ async function processLocalPreflight(task){
         if(!Number.isFinite(result.memberCount)&&Number.isFinite(pre.memberCount))result.memberCount=pre.memberCount;
         return qualifyLocalResult(task,result);
       }
+      // 2026-12-14: заявки в групи зі схваленням почали закінчуватись membership_not_confirmed — у журнал, що показує сторінка.
+      if(fallback.diagnostic)console.warn('WhatsApp UI join state: '+JSON.stringify(fallback.diagnostic).slice(0,700));
       return deferLocalPreflight(task,fallback.reason||'ui_inspection_failed',pre);
     }
     if(joined.reason==='invalid_whatsapp_link'){
