@@ -216,11 +216,31 @@ export function poolSnippet(text: string, max = 64): string {
   return chars.length > max ? `${chars.slice(0, max - 1).join('').trimEnd()}…` : plain;
 }
 
+// Копія повідомлень із Telegram Desktop: «Таня, [12/8/2026 10:55 AM]», «Ірина Тім-лід OsviTech, [08.12.2026 11:25]».
+const TELEGRAM_AUTHOR_LINE = /^(\S.{0,48}?),\s*\[\d{1,4}[./-]\d{1,2}[./-]\d{1,4},?\s+\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AP]M)?\]$/iu;
+function telegramAuthor(line: string): string | null {
+  return TELEGRAM_AUTHOR_LINE.exec(line.trim())?.[1].trim() ?? null;
+}
+
 type Segment = { author: string; lines: string[] };
 
 /** Ділить список на оголошення за рядками-авторами, подвійним порожнім рядком чи розділювачем «---». */
 function segments(raw: string): { segments: Segment[]; authors: string[] } {
   const lines = raw.replace(/\r\n?/g, '\n').split('\n');
+  // Скопійовано з Telegram: автори — лише рядки «Ім'я, [дата час]»; «Допоможемо:» усередині тексту автором не стає.
+  if (lines.some((line) => telegramAuthor(line))) {
+    const result: Segment[] = [];
+    const authors = new Set<string>();
+    let current: Segment = { author: '', lines: [] };
+    const flush = () => { if (current.lines.some((line) => line.trim())) result.push(current); };
+    for (const line of lines) {
+      const name = telegramAuthor(line);
+      if (name) { flush(); authors.add(name); current = { author: name, lines: [] }; continue; }
+      current.lines.push(line);
+    }
+    flush();
+    return { segments: result, authors: [...authors] };
+  }
   const counts = new Map<string, number>();
   lines.forEach((line) => { const name = authorCandidate(line); if (name) counts.set(name, (counts.get(name) ?? 0) + 1); });
   const top = Math.max(0, ...counts.values());
