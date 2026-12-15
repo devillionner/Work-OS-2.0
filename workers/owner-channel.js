@@ -118,11 +118,11 @@ function cleanRunnerReadiness(message) {
   return { at: Number(message.at) || Date.now(), items };
 }
 /**
- * Два канали видачі, що працюють паралельно: Viber керує Android через adb, а WhatsApp і Telegram ділять одну вкладку браузера
- * (їх у runner усе одно виконує по черзі). Платформи в різних каналах не чекають одна одну.
+ * Три канали видачі, що працюють паралельно (3.24.150): у кожної платформи своя задача в роботі. WhatsApp і Telegram — окремі вкладки
+ * браузера runner (runner виконує їх одночасно, кожну під замком своєї вкладки), Viber — окремий застосунок. Платформи не чекають одна одну.
  */
-const AUTOPOST_LANES = ['browser', 'viber'];
-const laneOfPlatform = (/** @type {string} */ platform) => (platform === 'viber' ? 'viber' : 'browser');
+const AUTOPOST_LANES = ['whatsapp', 'telegram', 'viber'];
+const laneOfPlatform = (/** @type {string} */ platform) => (platform === 'viber' ? 'viber' : platform === 'telegram' ? 'telegram' : 'whatsapp');
 const platformsOfLane = (/** @type {string} */ lane) => AUTOPOST_PLATFORMS.filter((platform) => laneOfPlatform(platform) === lane);
 /** Інтервал між відправками платформи, якщо оператор не вибирав: Telegram — 5 на годину, решта — без пауз. */
 const defaultIntervalSeconds = (/** @type {string} */ platform) => (platform === 'telegram' ? TELEGRAM_DEFAULT_INTERVAL_SECONDS : 0);
@@ -1626,7 +1626,16 @@ export class OwnerChannel {
     const state = stored ?? { userId: null, processes: {}, waitingCheckBatch: null, autopostLanes: {}, discoveryCurrentTask: null, runnerLastSeenAt: null, runnerOnline: false };
     // Стан, записаний до каналів видачі (одна задача в роботі): переносимо в канал браузера, Telegram-інтервал — у спільну мапу.
     if (state.autopostCurrentJobId) {
-      state.autopostLanes = { ...(state.autopostLanes || {}), browser: { jobId: state.autopostCurrentJobId, claimedAt: state.autopostClaimedAt ?? Date.now(), current: { send: Boolean(state.autopostCurrent?.telegramSend), startedAt: state.autopostCurrent?.startedAt ?? Date.now(), platform: state.autopostCurrent?.platform ?? 'whatsapp' } } };
+      state.autopostLanes = { ...(state.autopostLanes || {}), [state.autopostCurrent?.platform === 'telegram' ? 'telegram' : 'whatsapp']: { jobId: state.autopostCurrentJobId, claimedAt: state.autopostClaimedAt ?? Date.now(), current: { send: Boolean(state.autopostCurrent?.telegramSend), startedAt: state.autopostCurrent?.startedAt ?? Date.now(), platform: state.autopostCurrent?.platform ?? 'whatsapp' } } };
+    }
+    // Спільний канал браузера (до 3.24.150): задача переходить у канал своєї платформи.
+    const legacyBrowser = state.autopostLanes?.browser;
+    if (state.autopostLanes && 'browser' in state.autopostLanes) {
+      if (legacyBrowser?.jobId) {
+        const lane = laneOfPlatform(String(legacyBrowser.current?.platform || 'whatsapp'));
+        if (!state.autopostLanes[lane]?.jobId) state.autopostLanes[lane] = legacyBrowser;
+      }
+      delete state.autopostLanes.browser;
     }
     state.autopostCurrentJobId = null;
     state.autopostClaimedAt = undefined;

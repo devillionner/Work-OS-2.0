@@ -13,7 +13,7 @@ import { POOL_ID_RANGE, isPoolId, confirmPoolText, pickPoolTextForChat, poolSour
 import { effectiveSource, ownMaterialAvailable, readSavedSource, type TelegramSource } from './telegram-pool/source.ts';
 import { poolReasonText, AUDIENCE_LABEL, chatAudience, directionFits, languageLabel, type PoolAssignment } from './telegram-pool/assign.ts';
 import { poolSnippet } from './telegram-pool/parse.ts';
-import { poolAudienceOf, readPoolImageForJob } from './telegram-pool/images.ts';
+import { pickPoolImageSha, poolAudienceOf, poolImagesFor, readPoolImageForJob, readPoolImageIndex } from './telegram-pool/images.ts';
 import { directionAllowed, parseRules, readChatRules, readChatRulesMany, ruleBadges, type ChatRules } from './chats/profile-rules.ts';
 import { pickThreadForAd } from './telegram-thread-pick.ts';
 import { applyTelegramScan, parseTelegramScan, readTelegramAutopostAccount, readTelegramThreadChoices, readTelegramThreadState, type TelegramThreadChoice, type TelegramTopic } from './telegram-autopost.ts';
@@ -1080,7 +1080,7 @@ export async function createWhatsAppAutopostBatch(
 export type PoolPreview={
   active:boolean;
   /** Чат → текст, який йому підібрано (`forced` — власник вибрав сам). */
-  items:Record<string,{adId:string;snippet:string;label:string;note:string|null;forced:boolean;directions:string[]}>;
+  items:Record<string,{adId:string;snippet:string;label:string;note:string|null;forced:boolean;directions:string[];/** Пул: sha зображення, що піде з текстом (той самий вибір, що на видачі); null — піде лише текст. */image?:string|null}>;
   /** Чати партії, які ще не перевірено на гілки: текст їм підбереться після проходу. */
   scan:string[];
   /** Чати, для яких вільних текстів на сьогодні не лишилось: вони чекають на завтра. */
@@ -1107,9 +1107,16 @@ export async function previewTelegramPool(db:D1Database,userId:string,input:{lim
   const resolved=await resolvePoolAssignments(db,userId,candidates.filter(row=>platform!=='telegram'||row.forum!==null).map(row=>row.id),date,{state,forced,platform});
   const items:PoolPreview['items']={};
   const chatById=new Map(resolved.chats.map(chat=>[chat.id,chat]));
+  // Зображення — як на видачі задачі: напрям тексту, аудиторія тексту (або чату за назвою), чергування за чатом і днем; «без фото» в
+  // правилах чату чи текст Telegram довший за підпис — без зображення.
+  const [imageIndex,assignedRules]=await Promise.all([readPoolImageIndex(db,userId),readChatRulesMany(db,[...resolved.assigned.keys()])]);
   for(const [chatId,assignment] of resolved.assigned){
     const reason=poolReasonText(assignment);
-    items[chatId]={adId:assignment.text.id,snippet:poolSnippet(assignment.text.text,64),label:reason.label,note:reason.note,forced:forced.get(chatId)===assignment.text.id,directions:chatById.get(chatId)?.directions||[]};
+    const chat=chatById.get(chatId);
+    const noPhoto=Boolean(assignedRules.get(chatId)?.noPhoto)||(platform==='telegram'&&textLength(assignment.text.text)>TELEGRAM_PHOTO_CAPTION_LIMIT);
+    const audience=assignment.text.audience!=='any'?assignment.text.audience:chatAudience(chat?.name??'',[]);
+    const image=noPhoto||!assignment.text.direction?null:pickPoolImageSha(poolImagesFor(imageIndex,assignment.text.direction,audience),chatId,date);
+    items[chatId]={adId:assignment.text.id,snippet:poolSnippet(assignment.text.text,64),label:reason.label,note:reason.note,forced:forced.get(chatId)===assignment.text.id,directions:chat?.directions||[],image};
   }
   const assignedIds=new Set([...resolved.assigned.values()].map(entry=>entry.text.id));
   const options=state.items

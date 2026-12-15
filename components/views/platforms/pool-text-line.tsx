@@ -26,7 +26,11 @@ export function PoolTextLine({ chatId, preview }: { chatId: string; preview: Poo
   const wanted = item.directions.map((direction) => direction.toLocaleLowerCase('uk'));
   const options = [...data.options].sort((a, b) => Number(wanted.includes(b.direction.toLocaleLowerCase('uk'))) - Number(wanted.includes(a.direction.toLocaleLowerCase('uk')))).slice(0, 60);
   return (
-    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 pl-8 text-xs text-ink-2">
+    <div className="flex items-start gap-2.5 pl-8">
+      {item.image
+        ? <span aria-hidden="true" title="Зображення, що піде з текстом" style={{ backgroundImage: `url(/api/library/image?pool=${item.image})` }} className="size-11 shrink-0 rounded-field border border-line bg-cover bg-center" />
+        : item.image === null ? <span className="flex size-11 shrink-0 items-center justify-center rounded-field border border-dashed border-line text-center text-[10px] leading-tight text-ink-3">без фото</span> : null}
+    <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs text-ink-2">
       <span className="min-w-0 max-w-full truncate text-ink" title={item.snippet}>{item.snippet}</span>
       <span className="shrink-0">{item.label}{preview.manual[chatId] ? ' · вибрано вручну' : ''}</span>
       {item.note ? <span className="basis-full text-warn">{item.note}</span> : null}
@@ -41,6 +45,7 @@ export function PoolTextLine({ chatId, preview }: { chatId: string; preview: Poo
           )) : <MenuItem disabled>Інших вільних текстів немає</MenuItem>}
         </MenuContent>
       </Menu>
+    </div>
     </div>
   );
 }

@@ -135,10 +135,10 @@ const sleepInhibitor=createSleepInhibitor({log:(line)=>console.warn(line),onChan
 function syncSleepInhibit(){sleepInhibitor.sync(!runnerIdle());}
 /** Чи щось виконується саме зараз (задача, перенесення входів). Черга й «активність» партії сюди не входять. */
 function runnerBusyNow(){
-  return transferBusy||processingTask||processingViberTask||autopostActive.size>0||Boolean(viberActiveTask());
+  return transferBusy||processingTask||processingViberTask||processingTelegramTask||autopostActive.size>0||Boolean(viberActiveTask());
 }
 function runnerIdle(){
-  return !serverActive&&!transferBusy&&!processingTask&&!processingViberTask&&incomingTaskQueue.length===0&&viberTaskQueue.length===0&&autopostActive.size===0&&!viberActiveTask();
+  return !serverActive&&!transferBusy&&!processingTask&&!processingViberTask&&!processingTelegramTask&&incomingTaskQueue.length===0&&viberTaskQueue.length===0&&telegramTaskQueue.length===0&&autopostActive.size===0&&!viberActiveTask();
 }
 function checkEnvironment(force=false){
   if(!force&&runnerIdle())return;
@@ -2292,7 +2292,7 @@ function pauseTelegramAutopost(ws,job,untilMs,reason,extra={},detail=''){
 
 async function checkTelegramStatus(force=false){
   if(!force&&runnerIdle())return;
-  if(!liveWs||liveWs.readyState!==WebSocket.OPEN||processingTask||!whatsappCdp)return;
+  if(!liveWs||liveWs.readyState!==WebSocket.OPEN||processingTask||processingTelegramTask||!whatsappCdp)return;
   let result;
   try{result=await readTelegramIdentityViaCdp({cdpBaseUrl:whatsappCdp});}catch{return;}
   if(result.kind==='result')reportAutopostStatus('telegram','ready',null,'Telegram Web готовий.',0,{identity:result.identity});
@@ -2543,19 +2543,28 @@ async function handleDiscoveryTask(ws,task){
   console.log('Result accepted by Work OS.');
 }
 
-// Waiting_check/autopost/discovery all ultimately drive the one shared WhatsApp/Telegram browser tab
-// through whatsappCdp, same as the local preflight loop below — withCdpLock (further down) serializes
-// every one of them so two never run at once just because the DO happened to push more than one task.
+// Waiting_check/autopost/discovery drive the runner browser through whatsappCdp. `withTabs` (further down) serializes them per tab:
+// WhatsApp autopost holds only the WhatsApp tab, Telegram autopost (own queue below) only the Telegram tab, everything else both.
 const incomingTaskQueue=[];
 let processingTask=false;
 // Viber Desktop не торкається вкладки браузера, тож його задачі йдуть власною чергою паралельно з WhatsApp і Telegram
-// (їх і далі виконує по черзі `withCdpLock`): поки браузерна платформа чекає свого інтервалу, Viber працює, і навпаки.
+// (кожна під замком своєї вкладки, `withTabs`): поки браузерна платформа чекає свого інтервалу, Viber працює, і навпаки.
 const viberTaskQueue=[];
 let processingViberTask=false;
+// Telegram (3.24.150): власна черга, як у Viber. Його вкладка браузера окрема від WhatsApp, тож автопост Telegram іде одночасно з
+// автопостом WhatsApp (кожен під замком своєї вкладки, `withTabs`), а не чекає, поки WhatsApp пройде всю партію. Решта задач браузера
+// (автопошук, перевірка заявок, локальна перевірка) бере замки обох вкладок, тож з автопостом одночасно не йде, як і раніше.
+const telegramTaskQueue=[];
+let processingTelegramTask=false;
 function enqueueTask(ws,taskProcess,task){
   if(taskProcess==='autopost'&&task?.kind==='viber_android'){
     viberTaskQueue.push({ws,taskProcess,task});
     void pumpViberQueue();
+    return;
+  }
+  if(taskProcess==='autopost'&&task?.kind==='telegram_autopost'){
+    telegramTaskQueue.push({ws,taskProcess,task});
+    void pumpTelegramQueue();
     return;
   }
   incomingTaskQueue.push({ws,taskProcess,task});
@@ -2572,9 +2581,25 @@ async function pumpViberQueue(){
     processingViberTask=false;
     // Черга Viber спорожніла (наприклад, оператор натиснув «Зупинити» і DO більше нічого не шле): трей не повинен лишати останню
     // задачу як таку, що ще виконується.
-    if(!viberTaskQueue.length&&!processingTask&&!incomingTaskQueue.length&&liveWs&&liveWs.readyState===WebSocket.OPEN)setStatus('ready','Готовий: підключено до Work OS');
+    if(queuesIdle()&&liveWs&&liveWs.readyState===WebSocket.OPEN)setStatus('ready','Готовий: підключено до Work OS');
     void pumpViberQueue();
   }
+}
+async function pumpTelegramQueue(){
+  if(processingTelegramTask||transferBusy)return;
+  const next=telegramTaskQueue.shift();
+  if(!next)return;
+  processingTelegramTask=true;
+  try{await withTabs(['telegram'],()=>handleAutopostTask(next.ws,next.task));}
+  catch(error){console.error(`Telegram task handler failed: ${error instanceof Error?error.message:String(error)}`);}
+  finally{
+    processingTelegramTask=false;
+    if(queuesIdle()&&liveWs&&liveWs.readyState===WebSocket.OPEN)setStatus('ready','Готовий: підключено до Work OS');
+    void pumpTelegramQueue();
+  }
+}
+function queuesIdle(){
+  return !processingTask&&!processingViberTask&&!processingTelegramTask&&!incomingTaskQueue.length&&!viberTaskQueue.length&&!telegramTaskQueue.length;
 }
 // Процеси чергуються: після задачі перевірки заявок WhatsApp першою йде задача автопосту (якщо вона вже чекає), і навпаки.
 // Інакше довга перевірка тримає автопост, поки не закінчиться вся.
@@ -2610,7 +2635,9 @@ async function pumpTaskQueue(){
   lastPumpedProcess=next.taskProcess;
   processingTask=true;
   try{
-    await withCdpLock(()=>{
+    // Автопост WhatsApp займає лише свою вкладку (Telegram тим часом працює у своїй); усе інше — обидві.
+    const tabs=next.taskProcess==='autopost'&&next.task?.kind!=='telegram_autopost'?['whatsapp']:['whatsapp','telegram'];
+    await withTabs(tabs,()=>{
       if(next.taskProcess==='waiting_check')return handleWaitingCheckTask(next.ws,next.task);
       if(next.taskProcess==='autopost')return handleAutopostTask(next.ws,next.task);
       if(next.taskProcess==='discovery')return handleDiscoveryTask(next.ws,next.task);
@@ -2625,7 +2652,7 @@ async function pumpTaskQueue(){
     processingTask=false;
     // Once the pushed queue is drained (e.g. the operator pressed Stop and the DO sends nothing more),
     // the tray must not keep showing the last task as if it were still running.
-    if(!incomingTaskQueue.length&&!processingViberTask&&!viberTaskQueue.length&&liveWs&&liveWs.readyState===WebSocket.OPEN)setStatus('ready','Готовий: підключено до Work OS');
+    if(queuesIdle()&&liveWs&&liveWs.readyState===WebSocket.OPEN)setStatus('ready','Готовий: підключено до Work OS');
     pumpTaskQueue();
   }
 }
@@ -2688,7 +2715,7 @@ function onLiveMessage(ws,raw){
       jobInfo.set(jobId,{platform:platformOfKind(task.kind),job:task,chat:task.target?.chatId||task.target?.expectedName||jobId});
       if(jobInfo.size>200)jobInfo.delete(jobInfo.keys().next().value);
       if(task.mode!=='scan'){dayState.onClaim(task.kind,task);setStatus(lastStatus.state,lastStatus.detail);}
-      if(autopostActive.has(jobId)||incomingTaskQueue.some((item)=>item.taskProcess==='autopost'&&item.task?.jobId===jobId)||viberTaskQueue.some((item)=>item.task?.jobId===jobId)){
+      if(autopostActive.has(jobId)||incomingTaskQueue.some((item)=>item.taskProcess==='autopost'&&item.task?.jobId===jobId)||viberTaskQueue.some((item)=>item.task?.jobId===jobId)||telegramTaskQueue.some((item)=>item.task?.jobId===jobId)){
         console.log(`Задача ${jobId} уже виконується або чекає в черзі: дубль проігноровано.`);
         return;
       }
@@ -2800,7 +2827,7 @@ function connectLiveChannel(){
     if(browserFlagsTimer)clearInterval(browserFlagsTimer);
     browserFlagsTimer=setInterval(()=>{if(!runnerIdle())reportBrowserFlags();},BROWSER_FLAGS_CHECK_MS);
     // Які задачі автопосту в цього runner справді в роботі: DO повертає в чергу видані раніше й невідомі нам (пішли в мертвий сокет).
-    ws.send(JSON.stringify({type:'runner_state',active:[...autopostActive,...incomingTaskQueue.filter((item)=>item.taskProcess==='autopost').map((item)=>String(item.task?.jobId||'')),...viberTaskQueue.map((item)=>String(item.task?.jobId||'')),...autopostResults.keys()],
+    ws.send(JSON.stringify({type:'runner_state',active:[...autopostActive,...incomingTaskQueue.filter((item)=>item.taskProcess==='autopost').map((item)=>String(item.task?.jobId||'')),...viberTaskQueue.map((item)=>String(item.task?.jobId||'')),...telegramTaskQueue.map((item)=>String(item.task?.jobId||'')),...autopostResults.keys()],
       // Чи є в цього процесу крок автопошуку (у роботі чи в черзі): новий процес після перезапуску — ні, і DO видає крок знову.
       discovery:(processingTask&&String(lastPumpedProcess).startsWith('discovery_run'))||incomingTaskQueue.some((item)=>String(item.taskProcess).startsWith('discovery_run'))}));
     keepalive=setInterval(()=>{
@@ -2824,13 +2851,16 @@ function scheduleReconnect(){
   setTimeout(async()=>{await refreshExecutorTokenIfNeeded();connectLiveChannel();},delay);
 }
 
-// Serializes local preflight's runOnce() iterations with live-channel task handling: both ultimately
-// drive the one shared whatsappCdp browser tab and must never run concurrently.
-let cdpLockChain=Promise.resolve();
-function withCdpLock(fn){
-  const run=cdpLockChain.then(fn,fn);
-  cdpLockChain=run.then(()=>{},()=>{});
-  return run;
+// Замки вкладок браузера runner: задача бере всі потрібні вкладки одразу (у фіксованому порядку, тож без взаємного блокування) і
+// чекає, поки їх звільнять попередні. Автопост WhatsApp — лише 'whatsapp', автопост Telegram — лише 'telegram', тож вони йдуть
+// одночасно; решта задач — обидві вкладки, як раніше один спільний замок.
+const tabLocks={whatsapp:Promise.resolve(),telegram:Promise.resolve()};
+function withTabs(tabs,fn){
+  const previous=tabs.map((tab)=>tabLocks[tab]);
+  let release;
+  const held=new Promise((resolve)=>{release=resolve;});
+  for(const tab of tabs)tabLocks[tab]=held;
+  return Promise.all(previous).then(()=>fn()).finally(()=>release());
 }
 
 console.log('Work OS Discovery runner started. Ctrl+C to stop.');

@@ -13,7 +13,7 @@ export type PoolView = { summary: PoolSummary; items: PoolItemView[]; images?: R
 /** Що піде в чати партії: підібраний текст кожному чату й вільні тексти для ручної заміни (`telegram-pool-preview`). */
 export type PoolPreview = {
   active: boolean;
-  items: Record<string, { adId: string; snippet: string; label: string; note: string | null; forced: boolean; directions: string[] }>;
+  items: Record<string, { adId: string; snippet: string; label: string; note: string | null; forced: boolean; directions: string[]; /** Пул: sha зображення, що піде з текстом; null — лише текст. */ image?: string | null }>;
   scan: string[];
   waiting: string[];
   options: Array<{ id: string; snippet: string; label: string; direction: string }>;
