@@ -43,7 +43,7 @@ import {
 import { readDiscoveryExecutorQueue, completeDiscoveryExternalLeave } from '../lib/chat-discovery/executor.ts';
 import { applyDiscoveryInspection } from '../lib/chat-discovery/inspection.ts';
 import { DISCOVERY_MIN_MEMBERS } from '../lib/chat-discovery/domain.ts';
-import { importViberDiscoveryPreviews, previewTelegramDiscoveryText, readDiscoveryTelegramGroupSources } from '../lib/chat-discovery/local-preview.ts';
+import { confirmLocalDiscoveryPreview, importViberDiscoveryPreviews, previewTelegramDiscoveryText, readDiscoveryTelegramGroupSources } from '../lib/chat-discovery/local-preview.ts';
 import chatDiscoverySeeds from '../lib/chat-discovery/seeds.ts';
 import {
   applyResult as applyRunResult,
@@ -1314,6 +1314,8 @@ export class OwnerChannel {
     // events in (a pause from a phone, for example), so the step must apply to the state as it is after
     // that, never to a copy loaded before it.
     const sourceOutcomes = message.type === 'source_result' ? await this.previewRunSources(message, now, /** @type {string} */ (state.userId)) : null;
+    // Як і перевірка дублікатів вище, запис у D1 — до завантаження стану партії (await пропускає інші події).
+    const autoWaiting = message.type === 'result' ? await this.confirmPendingApproval(message, now, /** @type {string} */ (state.userId)) : false;
     const run = await loadRun(this.ctx.storage);
     let next = run;
 
@@ -1323,6 +1325,8 @@ export class OwnerChannel {
       const candidateId = String(message.candidateId || '');
       const before = run.candidates.find((candidate) => candidate.id === candidateId);
       next = applyRunResult(run, candidateId, message.payload ?? {}, now) ?? run;
+      // Заявку подано, чат уже в «Очікуванні» — з результатів партії він зникає, як після «Підтвердити».
+      if (autoWaiting) next = settleRun(markConfirmed(next, candidateId), now);
       if (job?.kind === 'candidate' && job.candidateId === candidateId) state.discoveryRunJob = null;
       if (next !== run && before && message.payload) {
         const payload = message.payload;
@@ -1364,6 +1368,39 @@ export class OwnerChannel {
     }
     if (message.type !== 'progress' && !(message.type === 'source_result' && message.partial)) await this.dispatchRun(state);
     await this.writeState(state);
+  }
+
+  /**
+   * Власник 15.12: українська група від 300 учасників, куди runner подав заявку на вступ (`autoWaiting` від runner), іде в
+   * «Очікування» сама — ті самі записи D1, що й кнопка «Підтвердити» (confirmLocalDiscoveryPreview з membershipState 'pending').
+   * @param {any} message
+   * @param {number} now
+   * @param {string} userId
+   */
+  async confirmPendingApproval(message, now, userId) {
+    const payload = message.payload;
+    if (!userId || payload?.autoWaiting !== true || payload.decision !== 'review'
+      || !Array.isArray(payload.reasonCodes) || payload.reasonCodes.join() !== 'approval_required') return false;
+    const result = payload.result && typeof payload.result === 'object' ? payload.result : {};
+    if (result.membershipState !== 'pending' || !(Number(result.memberCount) >= DISCOVERY_MIN_MEMBERS)) return false;
+    const snapshot = await loadRun(this.ctx.storage);
+    const candidate = snapshot.candidates.find((item) => item.id === String(message.candidateId || ''));
+    if (!candidate || candidate.platform !== 'whatsapp' || !candidate.link) return false;
+    try {
+      await confirmLocalDiscoveryPreview(this.env.DB, userId, {
+        platform: 'whatsapp', link: candidate.link, name: String(result.observedName || candidate.name || ''), sources: candidate.sources,
+        minMembers: DISCOVERY_MIN_MEMBERS,
+        preflight: {
+          status: 'inspected', accessible: true, targetVerified: true, membershipState: 'pending',
+          observedName: String(result.observedName || candidate.name || ''), chatType: result.chatType, memberCount: result.memberCount,
+          topicMatch: result.topicMatch, canWrite: result.canWrite, adsPolicy: result.adsPolicy, activityState: result.activityState,
+        },
+      }, Math.floor(now / 1000));
+      return true;
+    } catch (error) {
+      console.warn('Discovery pending approval not moved to Waiting', error instanceof Error ? error.message.slice(0, 200) : 'unknown');
+      return false;
+    }
   }
 
   /**

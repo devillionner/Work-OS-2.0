@@ -42,6 +42,9 @@ export function normalizeGroupLink(raw: string): ChatLink | null {
     return {platform:'telegram',link:`https://t.me/${publicName[1].toLowerCase()}`,private:false};
   }
   if(host==='chat.whatsapp.com'&&/^\/[A-Za-z0-9_-]+$/.test(path)) return {platform:'whatsapp',link:`https://chat.whatsapp.com${path}`,private:true};
+  // Група, де власник учасник, але запрошення WhatsApp не дає (підгрупи спільнот, рішення власника 2026-12-15): номер групи.
+  const memberGroup=host==='web.whatsapp.com'?/^\/g\/(\d{6,25}(?:-\d{6,15})?)$/.exec(path):null;
+  if(memberGroup) return {platform:'whatsapp',link:`https://web.whatsapp.com/g/${memberGroup[1]}`,private:true};
   if(host==='invite.viber.com') {
     const key=url.searchParams.has('g2')?'g2':'g';
     const invite=url.searchParams.get(key);

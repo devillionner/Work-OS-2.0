@@ -271,11 +271,11 @@ export function extractInviteRecords(
 ): DiscoveryRecord[] {
   const raw=String(text||'');
   const hasRequestedInvite=
-    (platforms.includes('whatsapp')&&/chat\.whatsapp\.com/iu.test(raw))
+    (platforms.includes('whatsapp')&&/chat\.whatsapp\.com|web\.whatsapp\.com\/g\//iu.test(raw))
     ||(platforms.includes('viber')&&/(?:invite\.viber\.com|chats\.viber\.com|vb\.me)/iu.test(raw));
   if(!hasRequestedInvite)return [];
   const decoded = decodeHtml(raw).replaceAll('\\/', '/');
-  const pattern = /(?:https?:\/\/)?(?:chat\.whatsapp\.com|invite\.viber\.com|chats\.viber\.com|vb\.me)\/?[^\s<>"'\\]*/gi;
+  const pattern = /(?:https?:\/\/)?(?:chat\.whatsapp\.com|web\.whatsapp\.com\/g|invite\.viber\.com|chats\.viber\.com|vb\.me)\/?[^\s<>"'\\]*/gi;
   const records: DiscoveryRecord[] = [];
   for (const match of decoded.matchAll(pattern)) {
     const raw = trimInvite(match[0]);

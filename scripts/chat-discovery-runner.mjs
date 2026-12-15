@@ -21,7 +21,8 @@ import {
   checkWhatsappWaitingInviteViaCdp,
   toWhatsAppWebInviteUrl,
   joinCommunitySubgroupViaCdp, joinCommunityViaInviteCdp, listCommunitySubgroupsViaCdp, listUnjoinedSubgroupsViaCdp, querySubgroupSizesViaCdp,
-  subgroupNameLooksNonTarget, requestCommunitySubgroupViaCdp, readOwnGroupDescriptionsViaCdp, checkCommunitySubgroupRequestsViaCdp } from './whatsapp-web-cdp.mjs';
+  subgroupNameLooksNonTarget, requestCommunitySubgroupViaCdp, readOwnGroupDescriptionsViaCdp, checkCommunitySubgroupRequestsViaCdp,
+  readMemberGroupViaCdp, whatsappMemberGroupId, whatsappMemberGroupLink } from './whatsapp-web-cdp.mjs';
 import { JOINED_GROUPS_PER_STEP, recordDiscoverySourceOutcome, hydrateDiscoverySourceFeedback, telegramGroupDiscoveryPlan, telegramGroupSource } from './chat-discovery-source-crawl.mjs';
 import { TELEGRAM_PARALLEL_TABS, knownTelegramPeer, openTelegramWebSessions, rememberTelegramPeer, restoreTelegramPeerDirectory, restoreTelegramResolveBudget, scanTelegramGroupForInvites, searchTelegramPublicGroups, setTelegramChatListPeers, telegramChatListAge, telegramChatListGroups, telegramPeerDirectorySnapshot, telegramResolveBudgetSnapshot } from './telegram-web-cdp.mjs';
 import { MAX_REVISIT_GROUPS, isGroupScanDue, parseScanMemory, productiveGroupsDue, rememberScannedGroups } from './telegram-group-memory.mjs';
@@ -84,6 +85,9 @@ const SEARCH_GROUPS_PER_STEP=24;
 // no groups — the run stops on its current step instead, and «Продовжити» resumes it later.
 const TELEGRAM_EMPTY_SEARCH_LIMIT=10;
 let telegramEmptySearchStreak=0;
+// Крок плану, з якого почалась поточна серія порожніх пошуків: якщо серія виявиться обмеженням акаунта, після його зняття
+// партія повертається сюди (власник 15.12: «повернути курсор» — інакше міста, пройдені з порожнім пошуком, втрачено).
+let telegramEmptyStreakStartCursor=null;
 // Контрольний пошук: «Київ» у Telegram завжди повертає публічні канали й групи з @ім'ям, тож без жодного такого рядка — обмеження акаунта.
 // 15.12: рахувались усі рядки, а «Київ» знаходить і власні чати акаунта (без @імені), тож обмежений пошук вважався робочим —
 // з 14.12 ~17:00 до 15.12 08:00 понад 1100 кроків плану пройшли з порожнім пошуком і згоріли.
@@ -531,6 +535,33 @@ async function processLocalPreflightVisible(task){
   return processLocalPreflight(task);
 }
 
+// Підгрупа спільноти, де runner уже учасник, а запрошення WhatsApp не дає (власник 15.12: брати в Work OS). Кандидат має
+// технічне посилання web.whatsapp.com/g/<номер>; перевірка — за даними групи в WhatsApp Web, без вступу й без запрошення.
+// Українську ознаку вже перевірено до вступу (fitsForJoin: назва, спільнота, сусідні групи). Нецільову — runner покидає.
+async function processMemberGroupCandidate(task,groupId){
+  const read=await readMemberGroupViaCdp(groupId,{cdpBaseUrl:whatsappCdp}).catch(()=>({kind:'blocked',reason:'member_group_read_failed'}));
+  if(read.kind!=='result'){
+    if(read.reason==='member_group_not_found')return completeLocalPreflight(task,{decision:'unavailable',reasonCodes:['membership_not_confirmed'],
+      result:{status:'failed',targetVerified:false,accessible:false,membershipState:'not_checked',observedName:task.name,groupId}});
+    return deferLocalPreflight(task,read.reason||'member_group_read_failed');
+  }
+  const value=read.value;
+  if(value.member!==true)return completeLocalPreflight(task,{decision:'unavailable',reasonCodes:['membership_not_confirmed'],
+    result:{status:'failed',targetVerified:true,accessible:false,membershipState:'not_checked',observedName:value.subject||task.name,groupId}});
+  const desc=String(value.desc||'');
+  const russian=/[ыэъё]/iu.test(desc)&&!looksUkrainianName(desc.replace(/[ыэъё]/giu,''))&&!/(україн|ukrain|🇺🇦)/iu.test(desc);
+  const result={status:'inspected',targetVerified:true,accessible:true,membershipState:'joined',
+    observedName:String(value.subject||task.name),chatType:value.isParentGroup?'community':'group',
+    memberCount:Number(value.size)||undefined,topicMatch:subgroupNameLooksNonTarget(value.subject)||russian?'mismatch':'match',
+    canWrite:value.canWrite===true,description:desc,parentCommunityTitle:String(value.parentSubject||''),groupId};
+  const evaluated=evaluateLocalPreflight(task,result);
+  if(evaluated.decision==='target')return completeLocalPreflight(task,{decision:'target',reasonCodes:[],result});
+  const left=await leaveWhatsappGroupViaRuntime(groupId,{cdpBaseUrl:whatsappCdp}).catch(()=>({kind:'blocked',reason:'direct_leave_failed'}));
+  const leftAfterCheck=left.kind==='result'&&left.result?.left===true;
+  return completeLocalPreflight(task,{decision:evaluated.decision==='incomplete'?'unavailable':'rejected',reasonCodes:evaluated.reasonCodes,
+    result,leftAfterCheck,...(leftAfterCheck?{}:{leaveReason:left.reason||'direct_leave_failed'})});
+}
+
 function addDiscoveryStageTime(task,key,elapsedMs){
   const checkpoint=task.checkpoint||{};
   const stageMs={...checkpoint.stageMs};
@@ -608,8 +639,17 @@ function qualifyApprovalRequired(task,result){
   }
   // Review, not the generic 'incomplete' retry loop (which would just re-poll a few times and then
   // discard it — approval can take days, not seconds, and a missing button may work again on retry).
+  // Власник 15.12: українську групу із заявкою runner сам переносить в «Очікування» (DO підтверджує її, як кнопка «Підтвердити»),
+  // лише коли заявку справді подано (membershipState 'pending'), а не коли кнопки заявки не знайшлося.
+  const evidence=[task.name,result.observedName,result.description].filter(Boolean).join(' ');
+  const autoWaiting=result.membershipState==='pending'&&Number(result.memberCount)>=DISCOVERY_MIN_MEMBERS&&approvalLooksUkrainian(evidence);
   return completeLocalPreflight(task,{decision:'review',reasonCodes:['approval_required'],
-    result:{...result,status:'inspected'}});
+    result:{...result,status:'inspected'},...(autoWaiting?{autoWaiting:true}:{})});
+}
+// «Допомога», «Посилки Варендорф» — українські, хоч і без ї/є/ґ: досить кирилиці без суто російських літер і слів.
+function approvalLooksUkrainian(value){
+  const text=String(value||'');
+  return looksUkrainianName(text)||(/\p{Script=Cyrillic}/u.test(text)&&!/[ыэъё]/iu.test(text)&&!/(помощ|русск|росси)/iu.test(text));
 }
 
 async function qualifyLocalResult(task,result){
@@ -647,6 +687,8 @@ function localRunStillActive(task){
 
 async function processLocalPreflight(task){
   if(task.checkpoint?.final)return completeLocalPreflight(task,task.checkpoint.final);
+  const memberGroupId=whatsappMemberGroupId(task.link);
+  if(memberGroupId)return processMemberGroupCandidate(task,memberGroupId);
   const prior=task.checkpoint?.result;
   if(task.checkpoint?.lastReason==='waiting_post_join_evidence'&&prior?.membershipState==='joined'){
     return qualifyLocalResult(task,prior);
@@ -878,8 +920,12 @@ async function processCommunityCandidate(task,pre){
   let outcome=value.status||'failed';
   if(value.status==='joined'){
     const fits=Number(value.size)>=DISCOVERY_MIN_MEMBERS&&value.canWrite;
+    const memberLink=fits&&!value.code?whatsappMemberGroupLink(value.gid||pick.id):null;
     if(fits&&value.code&&forwardSubgroupInvite(task.runId,{gid:value.gid||pick.id,subject:value.subject||pick.subject,size:value.size,code:value.code,parentSubject:communityName})){
       outcome='sent';
+    }else if(memberLink&&forwardSubgroupInvite(task.runId,{gid:value.gid||pick.id,subject:value.subject||pick.subject,size:value.size,link:memberLink,parentSubject:communityName})){
+      // Без запрошення — за номером групи (власник 15.12), runner лишається в підгрупі.
+      outcome='sent_member_link';
     }else{
       outcome=!fits?(value.canWrite?'too_small':'cannot_write'):'no_invite_link';
       if(!pick.joined){
@@ -891,7 +937,7 @@ async function processCommunityCandidate(task,pre){
   markWaSubgroupDone(pick.id,{at:Date.now(),result:outcome,size:value.size||pick.size||0});
   console.log(`WhatsApp community subgroup «${pick.subject}» (${value.size??pick.size} members): ${outcome}${value.code?'':value.codeError?' ('+value.codeError+')':''}.`);
   const subResult={...base,communitySubgroup:{subject:value.subject||pick.subject,size:value.size??pick.size,outcome}};
-  if(outcome==='sent')return communityReject(task,subResult,['community_subgroup_forwarded',...joinedNote]);
+  if(outcome==='sent'||outcome==='sent_member_link')return communityReject(task,subResult,['community_subgroup_forwarded',...joinedNote]);
   return communityReject(task,subResult,['community_no_fit_subgroup',...joinedNote]);
 }
 
@@ -1385,14 +1431,14 @@ function markWaSubgroupDone(id,record){
   writeStateFile(waSubgroupsFile,state);
 }
 // Посилання на підгрупу йде в Work OS як звичайне запрошення (partial source_result: курсор кроку Telegram той самий).
-function forwardSubgroupInvite(runId,{gid,subject,size,code,parentSubject}){
+function forwardSubgroupInvite(runId,{gid,subject,size,code,link:givenLink,parentSubject,evidence}){
   if(!lastSourceStep||!liveOpen())return false;
-  const link='https://chat.whatsapp.com/'+code;
+  const link=givenLink||'https://chat.whatsapp.com/'+code;
   const community=String(parentSubject||'WhatsApp');
   sendLive(liveWs,{type:'source_result',process:'discovery_run',runId,partial:true,
     batch:{nextCursor:lastSourceStep.cursor,searched:0,done:false,totalTasks:lastSourceStep.total},scannedGroups:[],
     sources:[{sourceUrl:'https://web.whatsapp.com/#'+encodeURIComponent(gid),sourceTitle:`Спільнота «${community}»`.slice(0,180),
-      query:'Підгрупи спільнот WhatsApp',seedLabel:String(parentSubject||subject).slice(0,180),context:`${subject} · спільнота «${community}»`.slice(0,700),
+      query:'Підгрупи спільнот WhatsApp',seedLabel:String(parentSubject||subject).slice(0,180),context:[`${subject} · спільнота «${community}»`,evidence].filter(Boolean).join(' · ').slice(0,700),
       text:`${subject} (${size} учасників, підгрупа спільноти «${community}»)\n${link}`}]});
   noteDiscoveryProgress(String(runId),(p)=>({sources:p.sources+1,active:true}));
   return true;
@@ -1529,6 +1575,10 @@ async function handleWaSubgroupsTask(task){
 async function finishJoinedSubgroup(task,item,title,value){
   const fits=Number(value.size)>=DISCOVERY_MIN_MEMBERS&&value.canWrite;
   if(fits&&value.code&&forwardSubgroupInvite(task.runId,{gid:value.gid||item.id,subject:value.subject||title,size:value.size,code:value.code,parentSubject:item.parentSubject}))return 'sent';
+  // Власник 15.12: запрошення немає (звичайному учаснику WhatsApp його не дає) — група однаково йде в Work OS за номером, runner лишається в ній.
+  const memberLink=fits&&!value.code?whatsappMemberGroupLink(value.gid||item.id):null;
+  if(memberLink&&forwardSubgroupInvite(task.runId,{gid:value.gid||item.id,subject:value.subject||title,size:value.size,link:memberLink,
+    parentSubject:item.parentSubject,evidence:item.parentEvidence}))return 'sent_member_link';
   let result=!fits?(value.canWrite?'too_small':'cannot_write'):'no_invite_link';
   const left=await leaveWhatsappGroupViaRuntime(value.gid||item.id,{cdpBaseUrl:whatsappCdp}).catch(()=>({kind:'blocked'}));
   if(left.kind!=='result')result+='+leave_failed';
@@ -1718,17 +1768,26 @@ async function handleRunSourceStep(job){
   // Повтор після обмеження пошуку: серія порожніх пошуків почалась би з нуля, і кожен повтор спалював би ще 10 кроків плану
   // (15.12 08:46: повтор пройшов 10 міст впусту і став на «retry 1» знову). Перший же порожній пошук одразу перевіряє контрольним.
   if(hold&&hold.reason==='telegram_search_throttled'&&step.kind==='search')telegramEmptySearchStreak=TELEGRAM_EMPTY_SEARCH_LIMIT-1;
+  if(step.kind==='search'&&telegramEmptySearchStreak===0)telegramEmptyStreakStartCursor=null;
   const crawled=await crawlTelegramGroupStep(step,{runId:job.runId},(source,username)=>{
     streamed.add(String(username).toLowerCase());
     sendLive(liveWs,{type:'source_result',process:'discovery_run',runId:job.runId,partial:true,
       batch:{nextCursor:cursor,searched:1,done:false,totalTasks:plan.length},sources:[source],scannedGroups:[username]});
   },sendStepProgress);
   saveTelegramResolveBudget();
+  if(step.kind==='search'&&!crawled.blockedReason){
+    if(telegramEmptySearchStreak===0)telegramEmptyStreakStartCursor=null;
+    else if(telegramEmptyStreakStartCursor===null)telegramEmptyStreakStartCursor=cursor;
+  }
   if(crawled.blockedReason){
     const attempt=hold&&hold.reason===crawled.blockedReason&&hold.cursor===cursor?hold.attempt+1:0;
     const waitMs=telegramBlockRetryMs(crawled.blockedReason,attempt);
     if(waitMs!==null){
       const next={until:Date.now()+waitMs,reason:crawled.blockedReason,attempt,cursor};
+      if(crawled.blockedReason==='telegram_search_throttled'){
+        const start=Math.min(...[hold?.rewindTo,telegramEmptyStreakStartCursor,cursor].filter(Number.isFinite));
+        if(start<cursor)next.rewindTo=start;
+      }else if(Number.isFinite(hold?.rewindTo))next.rewindTo=hold.rewindTo;
       writeStateFile(telegramHoldFile,next);
       // Групи, переглянуті до збою без запрошень, позначаються одразу — інакше повтор кроку відкривав би їх знову.
       const quiet=crawled.scannedGroups.filter(username=>!streamed.has(String(username).toLowerCase()));
@@ -1752,8 +1811,11 @@ async function handleRunSourceStep(job){
   }
   // Paused mid-step: what was found is already in the DO (streamed); the step resumes from its start.
   if(crawled.interrupted)return;
+  // Пошук знову працює: партія повертається на крок, з якого почались порожні пошуки (вже переглянуті групи не відкриваються вдруге).
+  const rewindTo=hold&&Number.isFinite(hold.rewindTo)&&hold.rewindTo<cursor?hold.rewindTo:null;
+  if(rewindTo!==null){console.log(`Telegram search works again — run cursor goes back from ${cursor} to ${rewindTo}.`);telegramEmptyStreakStartCursor=null;}
   const batch={
-    nextCursor:cursor+1,
+    nextCursor:rewindTo??cursor+1,
     searched:unstreamedGroups.length,
     done:cursor+1>=plan.length,
     totalTasks:plan.length,
@@ -1764,7 +1826,7 @@ async function handleRunSourceStep(job){
   sendSourceResult(job,batch,crawled.sources,unstreamedGroups);
   // Проміжні результати інших джерел (підгрупи, Facebook, спільноти) шлють lastSourceStep.cursor як nextCursor — DO ставить
   // його курсором Telegram; після завершеного кроку це вже наступний крок, а не початок щойно пройденого.
-  if(lastSourceStep&&lastSourceStep.runId===job.runId)lastSourceStep.cursor=Math.max(Number(lastSourceStep.cursor)||0,batch.nextCursor);
+  if(lastSourceStep&&lastSourceStep.runId===job.runId)lastSourceStep.cursor=rewindTo!==null?batch.nextCursor:Math.max(Number(lastSourceStep.cursor)||0,batch.nextCursor);
   noteDiscoveryProgress(String(job.runId),(p)=>({step:batch.nextCursor,total:plan.length,groups:p.groups+crawled.scannedGroups.length,
     sources:p.sources+crawled.sources.length+streamed.size,active:true}));
   console.log('Telegram source step: cursor '+batch.nextCursor+'/'+plan.length+', tabs '+(crawled.tabs||1)+', groups '+crawled.scannedGroups.length+', sources '+(crawled.sources.length+streamed.size)+', sourceMs '+(crawled.durationMs||0));

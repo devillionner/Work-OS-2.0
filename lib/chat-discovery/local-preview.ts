@@ -53,7 +53,7 @@ export async function previewTelegramDiscoveryText(
   // link cut off right at the domain) that extractInviteRecords would otherwise have found.
   // Viber links ride along since ROADMAP 1e (2026-12-11): the same gate as extractInviteRecords for both platforms.
   const platforms:DiscoveryPlatform[]=input.withViber===true?['whatsapp','viber']:['whatsapp'];
-  const containsInvite=(input.withViber===true?/chat\.whatsapp\.com|invite\.viber\.com|chats\.viber\.com|vb\.me/iu:/chat\.whatsapp\.com/iu).test(normalized);
+  const containsInvite=(input.withViber===true?/chat\.whatsapp\.com|web\.whatsapp\.com\/g\/|invite\.viber\.com|chats\.viber\.com|vb\.me/iu:/chat\.whatsapp\.com|web\.whatsapp\.com\/g\//iu).test(normalized);
   if(containsInvite&&(!sourceTitle||!isScanSourceUrl(sourceUrl))){
     throw new DiscoveryError('Для скану із запрошеннями потрібні назва чату та коректне посилання на джерело (Telegram, WhatsApp чи Facebook).');
   }

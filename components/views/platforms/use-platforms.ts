@@ -165,6 +165,8 @@ export function openNativeChat(platform: Platform, link: string) {
     let url: URL;
     try { url = new URL(link.trim()); } catch { return; }
     const host = url.hostname.toLowerCase().replace(/^www\./, '');
+    // Група без запрошення (web.whatsapp.com/g/<номер>): відкрити її можна лише в самому WhatsApp, за назвою.
+    if (url.protocol === 'https:' && host === 'web.whatsapp.com') { window.open('https://web.whatsapp.com/', '_blank', 'noopener,noreferrer'); return; }
     if (url.protocol === 'https:' && host === 'chat.whatsapp.com') {
       const parts = url.pathname.split('/').filter(Boolean);
       const code = parts[0]?.toLowerCase() === 'invite' ? parts[1] : parts[0];

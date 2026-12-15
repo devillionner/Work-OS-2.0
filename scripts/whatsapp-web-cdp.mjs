@@ -115,6 +115,20 @@ export function whatsappInviteCode(link) {
   return /^[A-Za-z0-9_-]{8,128}$/u.test(code) ? code : null;
 }
 
+// Технічне посилання групи, де власник учасник, але WhatsApp не дає запрошення звичайному учаснику (власник 15.12: такі
+// підгрупи спільнот теж беремо в Work OS): https://web.whatsapp.com/g/<номер групи>. Відкривається лише всередині WhatsApp Web.
+export function whatsappMemberGroupId(link) {
+  let url;
+  try { url = new URL(String(link || '')); } catch { return null; }
+  if (url.hostname.toLowerCase() !== 'web.whatsapp.com') return null;
+  const match = /^\/g\/(\d{6,25}(?:-\d{6,15})?)\/?$/u.exec(url.pathname);
+  return match ? `${match[1]}@g.us` : null;
+}
+export function whatsappMemberGroupLink(groupId) {
+  const id = String(groupId || '').replace(/@g\.us$/u, '');
+  return /^\d{6,25}(?:-\d{6,15})?$/u.test(id) ? `https://web.whatsapp.com/g/${id}` : null;
+}
+
 export function toWhatsAppWebInviteUrl(link) {
   const code = whatsappInviteCode(link);
   return code ? `https://web.whatsapp.com/accept?code=${encodeURIComponent(code)}` : null;
@@ -799,6 +813,12 @@ export async function leaveWhatsappTaskViaCdp(
   if (task.runtime !== 'whatsapp_web' || task.platform !== 'whatsapp' || task.action !== 'leave') {
     return { kind: 'blocked', reason: 'unsupported_runtime' };
   }
+  const memberGroupId = whatsappMemberGroupId(task.expectedTarget?.link || task.link);
+  if (memberGroupId) {
+    // Група без запрошення: вихід за номером (той самий перевірений вихід, що й після перевірки кандидата).
+    const left = await leaveWhatsappGroupViaRuntime(memberGroupId, { cdpBaseUrl });
+    return left.kind === 'result' ? { kind: 'result', result: { targetVerified: true, left: true } } : left;
+  }
   const targetUrl = toWhatsAppWebInviteUrl(task.expectedTarget?.link || task.link);
   if (!targetUrl) return { kind: 'blocked', reason: 'invalid_whatsapp_link' };
   if (!cdpBaseUrl) return { kind: 'blocked', reason: 'cdp_not_configured' };
@@ -1216,7 +1236,8 @@ export async function sendWhatsappAutopostViaCdp(
   // Пробна відправка (3.18.0): чат «Ви» (повідомлення собі), без посилання-запрошення; відкривається за власним номером акаунта.
   const selfChat = task.target?.selfChat === true;
   const targetUrl = toWhatsAppWebInviteUrl(task.target?.expectedLink);
-  if (!targetUrl && !selfChat) return { kind:'blocked', reason:'invalid_whatsapp_link' };
+  const memberGroupId = whatsappMemberGroupId(task.target?.expectedLink);
+  if (!targetUrl && !selfChat && !memberGroupId) return { kind:'blocked', reason:'invalid_whatsapp_link' };
   if (!cdpBaseUrl) return { kind:'blocked', reason:'cdp_not_configured' };
   const base = normalizeLocalCdpBaseUrl(cdpBaseUrl);
   if (!base) return { kind:'blocked', reason:'cdp_not_local' };
@@ -1310,6 +1331,13 @@ export async function sendWhatsappAutopostViaCdp(
       if (!header) { observedTarget = ''; }
       else if (!leftPattern.test(String(opened.bodyText || '')) && !opened.hasQr) observedTarget = header;
     }
+    // Група без запрошення: назви підгруп повторюються («Загальний», «Оголошення» в різних спільнотах), тож відкритий чат
+    // має бути саме цією групою за номером, інакше нічого не надсилаємо. Посилання-запрошення для неї немає — запасного шляху теж.
+    if (observedTarget && memberGroupId) {
+      const activeId = String((await client.send('Runtime.evaluate', { expression:`(() => { try { const m = window.require('WAWebChatCollection'); const a = (m.ChatCollection || m.default)?.getActive?.(); return a ? String(a.id?._serialized || a.id) : ''; } catch { return ''; } })()`, returnByValue:true }).catch(() => null))?.result?.value || '');
+      if (activeId !== memberGroupId) observedTarget = '';
+    }
+    if (!observedTarget && memberGroupId && !targetUrl) return { kind:'blocked', reason:'whatsapp_member_chat_not_opened' };
     if (!observedTarget) {
       const navigation = await openWhatsappInviteWhenSynced(client, page, targetUrl, operationDeadline);
       if (navigation.kind === 'blocked') return { kind:'blocked', reason:navigation.reason };
@@ -2795,4 +2823,29 @@ export async function readOwnGroupDescriptionsViaCdp({ cdpBaseUrl } = {}) {
     }
     return out;
   })()`);
+}
+
+/**
+ * Дані групи, де власник учасник, з пам'яті WhatsApp Web (без відкриття чату й без вступу) — для кандидата з технічним
+ * посиланням web.whatsapp.com/g/<номер> (підгрупа спільноти без запрошення, рішення власника 2026-12-15).
+ */
+export async function readMemberGroupViaCdp(groupId, { cdpBaseUrl } = {}) {
+  const id = String(groupId || '').trim();
+  if (!/^\d{6,25}(?:-\d{6,15})?@g\.us$/u.test(id)) return { kind:'blocked', reason:'group_id_missing' };
+  const read = await evaluateInWhatsapp(cdpBaseUrl, `(()=>{
+    const GM=window.require('WAWebGroupMetadataCollection');
+    const meta=GM.get(${JSON.stringify(id)});
+    if(!meta)return {found:false};
+    const p=meta.participants;
+    const member=p?.iAmMember?.();
+    const admin=p?.iAmAdmin?.()===true;
+    const parentId=String(meta.parentGroup?._serialized||meta.parentGroup||'');
+    const parent=parentId?GM.get(parentId):null;
+    return {found:true,member:member===undefined?null:member===true,subject:String(meta.subject||''),desc:String(meta.desc||'').slice(0,2000),
+      size:Number(meta.size)||Number(p?.length)||0,canWrite:meta.announce!==true||admin,isParentGroup:meta.isParentGroup===true,
+      parentSubject:String(parent?.subject||'')};
+  })()`);
+  if (read.kind !== 'result') return read;
+  if (!read.value?.found) return { kind:'blocked', reason:'member_group_not_found' };
+  return { kind:'result', value:read.value };
 }
