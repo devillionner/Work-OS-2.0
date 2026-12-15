@@ -1479,8 +1479,8 @@ export async function claimWhatsAppAutopostJob(db:D1Database,userId:string,now:n
     // Аудиторія зображення — як у тексту; текст «для всіх» бере аудиторію чату за назвою (у чат мам не піде «Мова для роботи»).
     const poolAudience=poolMaterial?(()=>{try{return poolAudienceOf((JSON.parse(material?.notes||'{}') as {audience?:unknown}).audience);}catch{return 'any' as const;}})():'any';
     const poolImage=!verifyMode&&!withoutPhoto&&poolMaterial&&platform?await readPoolImageForJob(db,userId,poolDirectionOf(material?.notes)[0]??'',poolAudience!=='any'?poolAudience:chatAudience(chat?.name??'',[]),row.chat_id,row.published_on):null;
-    // WhatsApp і Viber з пулом: без зображення напряму — лише текст (власне фото автопосту належить власному тексту, до чужого не додається).
-    const image=verifyMode||withoutPhoto?null:poolImage?poolImage:poolMaterial&&platform!=='telegram'?null:claimLibrary?(material?.image_key?await readStoredImage(db,userId,adImageSettingKey(row.advertisement_id),true):null):await readWhatsAppAutopostImage(db,userId,true,platform==='telegram'?'telegram':'shared');
+    // Текст пулу (будь-яка платформа, 3.24.149): фото — лише зображення його напряму з «Бібліотека → Пул оголошень»; немає — лише текст. Власне фото автопосту до тексту пулу не додається.
+    const image=verifyMode||withoutPhoto?null:poolImage?poolImage:poolMaterial?null:claimLibrary?(material?.image_key?await readStoredImage(db,userId,adImageSettingKey(row.advertisement_id),true):null):await readWhatsAppAutopostImage(db,userId,true,platform==='telegram'?'telegram':'shared');
     let telegram:WhatsAppAutopostTask['telegram']|undefined;
     if(platform==='telegram'&&chat?.telegram_account_id){
       const [account,thread]=await Promise.all([readTelegramAutopostAccount(db,userId,chat.telegram_account_id),readTelegramThreadState(db,userId,row.chat_id)]);

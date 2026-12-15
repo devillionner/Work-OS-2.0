@@ -67,7 +67,7 @@ export type AutopostMaterialProps = {
   /** Telegram: у пулі оголошень є тексти, тож власний текст — лише запасний, а чати отримують текст із пулу. */
   poolActive?: boolean;
   /**
-   * Вибір «що піде в чати» (3.20.0): Telegram — «Пул текстів · Оголошення Бібліотеки · Власне фото й текст», Viber і WhatsApp — «Оголошення з Бібліотеки · Власний текст і фото».
+   * Вибір «що піде в чати» (3.20.0): усі платформи — «Пул оголошень · Оголошення Бібліотеки · Власне фото й текст» (у режимі пулу власне фото не показується й не використовується).
    * `poolAvailable` задано лише в Telegram; `library` — вибір оголошень (є лише коли режим Бібліотеки увімкнено).
    */
   source?: { mode: 'pool' | 'own' | 'library'; poolAvailable?: boolean; ownAvailable: boolean; busy: boolean; onChange: (mode: 'pool' | 'own' | 'library') => void; onOpenPool?: () => void; library: LibraryAdsPlan | null; onSelectionSaved: () => void };
@@ -148,8 +148,8 @@ function MaterialRow({ material, editing, onToggle, busy }: { material: Autopost
         </div>
       ) : null}
       {source?.mode === 'library' ? (source.library ? <LibraryAdsPicker plan={source.library} busy={busy} onSaved={source.onSelectionSaved} /> : <p className="m-0 text-sm text-ink-2">Читаю оголошення Бібліотеки…</p>) : null}
-      {source?.mode === 'pool' && !telegram ? <p className="m-0 text-sm text-ink-2">Кожен чат отримає окремий текст із пулу оголошень (той самий підбір за напрямом, аудиторією й мовою, що в Telegram; за добу текст іде на цій платформі раз). Фото — зображення напряму з «Бібліотека → Пул оголошень»; немає зображення — лише текст.</p> : null}
-      {source?.mode === 'library' || (source?.mode === 'pool' && !telegram) ? null : <>
+      {source?.mode === 'pool' ? <p className="m-0 text-sm text-ink-2">Кожен чат отримає окремий текст із пулу оголошень за напрямом, аудиторією й мовою; за добу текст іде на цій платформі один раз. Фото — лише зображення напряму з «Бібліотека → Пул оголошень»; немає зображення — лише текст.</p> : null}
+      {source?.mode === 'library' || source?.mode === 'pool' ? null : <>
       <div className="flex items-center gap-3 rounded-inner border border-line p-3">
         {image ? (
           <span aria-hidden="true" style={{ backgroundImage: `url(${thumb})` }} className="size-14 shrink-0 rounded-field border border-line bg-cover bg-center" />
