@@ -35,7 +35,7 @@ export const COLLECTIONS: ReadonlyArray<{ value: Collection; label: string }> = 
   { value: 'official_script', label: 'Офіційні скрипти' },
   { value: 'personal_script', label: 'Особисті скрипти' },
   { value: 'knowledge', label: 'База знань' },
-  { value: 'telegram_pool', label: 'Пул Telegram' },
+  { value: 'telegram_pool', label: 'Пул оголошень' },
   { value: 'development', label: 'Розробка' },
 ];
 

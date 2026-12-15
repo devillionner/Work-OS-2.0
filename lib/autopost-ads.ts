@@ -108,7 +108,7 @@ export function noAdReason(chat: { directions: readonly string[]; strict: boolea
 
 const ADS_KEY = 'autopost_ads_v1';
 const SHARED_SOURCE_KEY = 'autopost_shared_source_v1';
-export type SharedSource = 'library' | 'own';
+export type SharedSource = 'library' | 'own' | 'pool';
 
 /** Вибір оголошень (один для Viber, WhatsApp і Telegram). */
 export async function readSelectedAdIds(db: D1Database, userId: string): Promise<string[]> {
@@ -124,10 +124,10 @@ export async function saveSelectedAdIds(db: D1Database, userId: string, ids: rea
     ON CONFLICT(user_id,setting_key) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at`).bind(userId, ADS_KEY, JSON.stringify({ ids }), now).run();
 }
 
-/** Режим WhatsApp і Viber: збережений вибір («Оголошення з Бібліотеки» чи «Власний текст і фото»); без вибору діє власний матеріал, як було. */
+/** Режим WhatsApp і Viber: збережений вибір («Пул оголошень», «Оголошення з Бібліотеки» чи «Власний текст і фото»); без вибору діє власний матеріал, як було. */
 export async function readSharedSource(db: D1Database, userId: string): Promise<SharedSource | null> {
   const row = await db.prepare(`SELECT value_json FROM user_settings WHERE user_id=?1 AND setting_key=?2 LIMIT 1`).bind(userId, SHARED_SOURCE_KEY).first<{ value_json: string }>();
-  try { const value: unknown = row ? JSON.parse(row.value_json) : null; return value === 'library' || value === 'own' ? value : null; } catch { return null; }
+  try { const value: unknown = row ? JSON.parse(row.value_json) : null; return value === 'library' || value === 'own' || value === 'pool' ? value : null; } catch { return null; }
 }
 
 export async function saveSharedSource(db: D1Database, userId: string, mode: SharedSource, now: number) {

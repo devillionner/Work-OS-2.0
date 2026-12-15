@@ -835,3 +835,12 @@ vinext (App Router, сумісний з Next, на Vite + Cloudflare Workers) ·
 ## 3.24.147 — 2026-12-15 — Пул Telegram: чіпи всіх напрямів (Claude Code)
 
 - Власник: зображення мають бути доступні для всіх напрямів, навіть коли після заміни пулу текстів напряму немає. Бібліотека → Пул Telegram тепер показує чіпи напрямів із текстами, а за ними — решту `POOL_DIRECTIONS` і напрями, що мають лише зображення (з кількістю фото). Чіпи видно завжди, навіть при одному напрямі чи порожньому пулі.
+
+## 3.24.148 — 2026-12-15 — Пул оголошень для WhatsApp і Viber (Claude Code)
+
+- Власник: пул (тексти + зображення напрямів) має працювати в автопості всіх трьох платформ, «пул оголошень», а не «пул Telegram».
+- Режим WhatsApp/Viber — той самий спільний ключ `autopost_shared_source_v1`, нове значення `'pool'` (дія `autopost-source` з `mode:'pool'`, порожній пул — 409). Telegram — як було (`telegram_autopost_source_v1`). `poolSourceOn(platform)` у `store.ts` — одна перевірка для підбору, партії, перегляду.
+- Облік зайнятих текстів окремий для платформи: `readOccupiedPoolIds`, `confirmPoolText`, `readPoolState`, `pickPoolTextForChat`, `resolvePoolAssignments` беруть `platform` (запити з `platform=?`, EXPLAIN — `whatsapp_autopost_jobs_platform_day_ad_idx`). Позначка «використано сьогодні» після заміни пулу: Telegram — `notes.usedOn`, WhatsApp/Viber — `notes.usedBy.{whatsapp,viber}`.
+- Видача задачі: зображення напряму пулу (з аудиторією) для всіх платформ; без зображення WhatsApp і Viber шлють лише текст (`textOnly`), власне фото автопосту до тексту пулу не додається. Межа 1024 символи для фото — лише Telegram. Партія Viber у режимі «Пул» не вимагає власного фото.
+- План: `plan.source` і `plan.pool` для WhatsApp/Viber; суворі напрями перевіряються через `directionFits` (раніше точний збіг, «Іноземні мови» й НМТ відсіювали чати з «Лише ці напрямки»). `telegram-pool-preview` приймає `platform`; ручний вибір тексту («Змінити») передається в `whatsapp-autopost-batch`/`viber-autopost-batch` як `texts`.
+- UI: у картках WhatsApp і Viber перемикач «Пул / Бібліотека / Власне», рядок пулу з «Оновити список», «Що піде в чати» з текстом для кожного чату. Підписи «Пул Telegram» → «Пул оголошень». Не перевірено наживо: реальна партія WhatsApp чи Viber із пулу.

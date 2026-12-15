@@ -224,7 +224,7 @@ export async function POST(request:Request):Promise<Response>{
         else await deleteWhatsAppAutopostCaption(env.DB,user.id);
         caption=cleaned;
       }
-      const batch=await createWhatsAppAutopostBatch(env.DB,user.id,{limit:body.limit,caption,exclude:body.exclude},now,businessDate(now));
+      const batch=await createWhatsAppAutopostBatch(env.DB,user.id,{limit:body.limit,caption,exclude:body.exclude,texts:body.texts},now,businessDate(now));
       if(batch.created>0)await wakeOwnerChannelAutopost(user.id,{platform:'whatsapp',perHour:cleanPerHour(body.perHour,true)});
       return json(batch);
     }
@@ -244,7 +244,7 @@ export async function POST(request:Request):Promise<Response>{
       return json({ok:true});
     }
     if(body.action==='viber-autopost-batch'){
-      const batch=await createWhatsAppAutopostBatch(env.DB,user.id,{limit:body.limit,platform:'viber',exclude:body.exclude},now,businessDate(now));
+      const batch=await createWhatsAppAutopostBatch(env.DB,user.id,{limit:body.limit,platform:'viber',exclude:body.exclude,texts:body.texts},now,businessDate(now));
       if(batch.created>0)await wakeOwnerChannelAutopost(user.id,{platform:'viber',perHour:cleanPerHour(body.perHour,true)});
       return json(batch);
     }
@@ -275,8 +275,9 @@ export async function POST(request:Request):Promise<Response>{
     }
     // Що публікувати у Viber і WhatsApp: оголошення Бібліотеки чи власне фото й текст (режим спільний для двох платформ). Порожній вибір режиму не забороняє: запуск партії пояснить.
     if(body.action==='autopost-source'){
-      const mode=body.mode==='library'?'library':body.mode==='own'?'own':null;
+      const mode=body.mode==='library'?'library':body.mode==='own'?'own':body.mode==='pool'?'pool':null;
       if(!mode)throw new MessengerAutomationError('Невідомий режим.');
+      if(mode==='pool'&&(await readActivePool(env.DB,user.id)).length===0)throw new MessengerAutomationError('Пул оголошень порожній: спершу встав список.',409,'pool_empty');
       await saveSharedSource(env.DB,user.id,mode,now);
       return json({ok:true,mode});
     }
@@ -298,9 +299,11 @@ export async function POST(request:Request):Promise<Response>{
     }
     // Що піде в чати партії Telegram і який текст кожному підібрано: перегляд до запуску, нічого не створює.
     if(body.action==='telegram-pool-preview'){
-      const accountId=await resolveTelegramAccount(env.DB,user.id,typeof body.accountId==='string'?body.accountId:null,now);
-      if(!accountId)throw new MessengerAutomationError('Додай або увімкни Telegram-акаунт.',409,'account_missing');
-      return json({preview:await previewTelegramPool(env.DB,user.id,{limit:body.limit,exclude:body.exclude,texts:body.texts,telegramAccountId:accountId},now,businessDate(now))});
+      // Пул оголошень з 3.24.148 і для WhatsApp та Viber: `platform` у тілі, без нього — Telegram.
+      const platform=body.platform===undefined?'telegram':cleanAutopostPlatform(body.platform);
+      const accountId=platform==='telegram'?await resolveTelegramAccount(env.DB,user.id,typeof body.accountId==='string'?body.accountId:null,now):null;
+      if(platform==='telegram'&&!accountId)throw new MessengerAutomationError('Додай або увімкни Telegram-акаунт.',409,'account_missing');
+      return json({preview:await previewTelegramPool(env.DB,user.id,{limit:body.limit,exclude:body.exclude,texts:body.texts,telegramAccountId:accountId,platform},now,businessDate(now))});
     }
     if(body.action==='cancel-telegram-autopost-batch'){
       const result=await cancelWhatsAppAutopostBatch(env.DB,user.id,businessDate(now),now,'telegram');

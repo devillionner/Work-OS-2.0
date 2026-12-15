@@ -1,10 +1,13 @@
 'use client';
 
+import { useState } from 'react';
 import { AutopostPanel, type AutopostMaterialProps, type AutopostPlan, type AutopostReadiness } from '@/components/views/platforms/autopost-panel';
 import type { AutopostAttentionItem, AutopostDecision, DecideOptions } from '@/components/views/platforms/autopost-attention';
 import type { AutopostBatch } from '@/components/views/platforms/autopost-batch';
 import { useSharedSource } from '@/components/views/platforms/library-ads';
 import { usePoolPreview } from '@/components/views/platforms/use-pool-preview';
+import { PoolRow } from '@/components/views/platforms/pool-row';
+import { PoolPanel } from '@/components/views/platforms/pool-panel';
 import { LivePaceSegment, PaceLine, PaceSegment, secondsPerChat, usePerHour } from '@/components/views/platforms/pace-control';
 import type { AutopostPace, AutopostPlatformStatus } from '@/lib/live-channel';
 
@@ -29,13 +32,15 @@ export function AutopostCard({ material, status, pace, busy, plan, onLoadPlan, r
   batchNote: string | null;
   onDecide: (item: AutopostAttentionItem, decision: AutopostDecision, options?: DecideOptions) => void;
   onDecideMany: (items: AutopostAttentionItem[], decision: AutopostDecision, options?: DecideOptions) => void;
-  onStart: (limit: number | null, exclude: string[], perHour: number) => void;
+  onStart: (limit: number | null, exclude: string[], perHour: number, texts: Record<string, string>) => void;
   onStop: () => void;
   onReset: () => void;
 }) {
   const [perHour, setPerHour] = usePerHour('whatsapp');
   const sharedSource = useSharedSource(onLoadPlan);
-  const preview = usePoolPreview(null, plan?.library ? 'whatsapp' : null);
+  const poolMode = plan?.source?.mode === 'pool';
+  const preview = usePoolPreview(null, plan?.library ? 'whatsapp' : null, poolMode ? 'whatsapp' : null);
+  const [poolOpen, setPoolOpen] = useState(false);
   const readiness: AutopostReadiness = runnerConnected === false
     ? { tone: 'hot', text: 'Runner вимкнений. Автопост не працює, поки його не запущено.' }
     : runnerConnected && status?.state === 'blocked'
@@ -44,6 +49,7 @@ export function AutopostCard({ material, status, pace, busy, plan, onLoadPlan, r
       ? { tone: 'ok', text: 'Runner підключений.' }
       : { tone: 'idle', text: 'Чекаю на зв’язок із runner на ПК…' };
   return (
+    <>
     <AutopostPanel
       platform="whatsapp"
       title="Автопублікація у WhatsApp"
@@ -57,8 +63,9 @@ export function AutopostCard({ material, status, pace, busy, plan, onLoadPlan, r
       readiness={readiness}
       settingsTitle="Як підготувати автопост WhatsApp"
       settingsHelp={<p className="m-0">Автопост керує вкладкою WhatsApp Web у браузері, до якого підключений runner. Вона має бути відкрита й залогінена в акаунт, з якого публікуєш. Що піде в чати, обираєш у блоці «Що піде в чати»: оголошення з Бібліотеки (вибір спільний з Viber і Telegram) або власні фото й текст (спільні з Viber).</p>}
-      material={{ ...material, source: { mode: plan?.library ? 'library' : 'own', ownAvailable: true, busy: sharedSource.busy, onChange: (mode) => { if (mode !== 'pool') sharedSource.change(mode); }, library: plan?.library ?? null, onSelectionSaved: onLoadPlan } }}
-      poolPreview={plan?.library ? preview : undefined}
+      material={{ ...material, source: { mode: plan?.library ? 'library' : poolMode ? 'pool' : 'own', poolAvailable: plan?.source ? plan.source.poolAvailable : undefined, ownAvailable: true, busy: sharedSource.busy, onChange: sharedSource.change, onOpenPool: () => setPoolOpen(true), library: plan?.library ?? null, onSelectionSaved: onLoadPlan } }}
+      topSlot={poolMode ? <PoolRow plan={plan} onOpen={() => setPoolOpen(true)} /> : undefined}
+      poolPreview={plan?.library || plan?.pool ? preview : undefined}
       progress={progress}
       attention={attention}
       batchNote={batchNote}
@@ -66,9 +73,11 @@ export function AutopostCard({ material, status, pace, busy, plan, onLoadPlan, r
       runnerBlocked={runnerConnected === false}
       onDecide={onDecide}
       onDecideMany={onDecideMany}
-      onStart={(limit, exclude) => onStart(limit, exclude, perHour)}
+      onStart={(limit, exclude) => { onStart(limit, exclude, perHour, preview.overrides); preview.clear(); }}
       onStop={onStop}
       onReset={onReset}
     />
+    <PoolPanel open={poolOpen} onOpenChange={setPoolOpen} total={plan?.source?.poolTotal ?? 0} onSaved={onLoadPlan} />
+    </>
   );
 }

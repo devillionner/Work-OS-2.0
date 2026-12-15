@@ -139,16 +139,17 @@ function MaterialRow({ material, editing, onToggle, busy }: { material: Autopost
         <div className="flex flex-col gap-2">
           <Segmented<'pool' | 'own' | 'library'> label="Що публікувати в чати" size="sm" value={source.mode} onValueChange={(next) => { if (!source.busy && next !== source.mode) source.onChange(next); }}
             items={[
-              ...(source.poolAvailable !== undefined ? [{ value: 'pool' as const, label: <ShortLabel short="Пул" full="Пул текстів" />, disabled: !source.poolAvailable }] : []),
+              ...(source.poolAvailable !== undefined ? [{ value: 'pool' as const, label: <ShortLabel short="Пул" full="Пул оголошень" />, disabled: !source.poolAvailable }] : []),
               { value: 'library' as const, label: <ShortLabel short="Бібліотека" full={telegram ? 'Оголошення Бібліотеки' : 'Оголошення з Бібліотеки'} /> },
               { value: 'own' as const, label: <ShortLabel short="Власне" full={telegram ? 'Власне фото й текст' : 'Власний текст і фото'} />, disabled: !source.ownAvailable },
             ]} />
-          {source.poolAvailable === false ? <p className="m-0 flex flex-wrap items-center gap-x-2 text-xs text-ink-2">Пул текстів порожній, тож цей режим недоступний. <Button variant="ghost" size="sm" onClick={source.onOpenPool}>Вставити список</Button></p> : null}
+          {source.poolAvailable === false ? <p className="m-0 flex flex-wrap items-center gap-x-2 text-xs text-ink-2">Пул оголошень порожній, тож цей режим недоступний. <Button variant="ghost" size="sm" onClick={source.onOpenPool}>Вставити список</Button></p> : null}
           {!source.ownAvailable ? <p className="m-0 flex flex-wrap items-center gap-x-2 text-xs text-ink-2">Власного тексту немає, а в Бібліотеці немає оголошень для Telegram, тож цей режим недоступний. <Button variant="ghost" size="sm" onClick={() => { setWithText(true); if (!editing) onToggle(); }}>Змінити</Button></p> : null}
         </div>
       ) : null}
       {source?.mode === 'library' ? (source.library ? <LibraryAdsPicker plan={source.library} busy={busy} onSaved={source.onSelectionSaved} /> : <p className="m-0 text-sm text-ink-2">Читаю оголошення Бібліотеки…</p>) : null}
-      {source?.mode === 'library' ? null : <>
+      {source?.mode === 'pool' && !telegram ? <p className="m-0 text-sm text-ink-2">Кожен чат отримає окремий текст із пулу оголошень (той самий підбір за напрямом, аудиторією й мовою, що в Telegram; за добу текст іде на цій платформі раз). Фото — зображення напряму з «Бібліотека → Пул оголошень»; немає зображення — лише текст.</p> : null}
+      {source?.mode === 'library' || (source?.mode === 'pool' && !telegram) ? null : <>
       <div className="flex items-center gap-3 rounded-inner border border-line p-3">
         {image ? (
           <span aria-hidden="true" style={{ backgroundImage: `url(${thumb})` }} className="size-14 shrink-0 rounded-field border border-line bg-cover bg-center" />
@@ -309,7 +310,9 @@ export function AutopostPanel({ platform, title, description, plan, onLoadPlan, 
   const hasQueue = Boolean(progress && progress.total + progress.cancelled > 0);
   const libraryOn = Boolean(plan?.library);
   const needSelection = Boolean(plan?.library?.needSelection);
-  const ready = libraryOn ? !needSelection : material === null || (material.scope === 'telegram' ? material.captionLoaded : material.imageLoaded && Boolean(material.image) && material.captionLoaded);
+  // WhatsApp і Viber у режимі «Пул»: власні фото й текст не потрібні (текст і зображення дає пул).
+  const sharedPool = platform !== 'telegram' && plan?.source?.mode === 'pool' && Boolean(plan?.pool);
+  const ready = libraryOn ? !needSelection : sharedPool || material === null || (material.scope === 'telegram' ? material.captionLoaded : material.imageLoaded && Boolean(material.image) && material.captionLoaded);
 
   // Розбивка черги рядками «підпис · число»; «Потребують рішення» і «Чекають вибору гілки» ведуть до своїх блоків у цій картці.
   const live = running || Boolean(batchLive);

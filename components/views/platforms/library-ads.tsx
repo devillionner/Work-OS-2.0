@@ -28,7 +28,7 @@ export async function saveAdsSelection(ids: string[]): Promise<string[]> {
 export function useSharedSource(onChanged: () => void) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
-  const change = (mode: 'library' | 'own') => {
+  const change = (mode: 'library' | 'own' | 'pool') => {
     setBusy(true);
     void fetch('/api/messenger-automation', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'autopost-source', mode }) })
       .then(async (response) => { if (!response.ok) { const body = await response.json().catch(() => ({})) as { error?: string }; throw new Error(body.error || 'Не вдалося змінити режим.'); } onChanged(); toast.push({ message: mode === 'library' ? 'Публікуємо оголошення з Бібліотеки: кожен чат отримає підходяще з обраних.' : 'Публікуємо власний текст і фото: усі чати отримають однаковий матеріал.' }); })

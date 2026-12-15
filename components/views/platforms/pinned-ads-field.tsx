@@ -19,7 +19,7 @@ export function PinnedAdsField({ id, platform, values, onChange, disabled }: { i
       .filter((item) => !item.archivedAt && (!item.platforms?.length || item.platforms.some((value) => value.toLowerCase() === platform)))
       .map((item) => ({ value: item.id, label: item.title || 'Без назви', hint: 'Бібліотека' }));
     const texts = (pool.data?.pool.items ?? []).filter((item) => !item.expired)
-      .map((item) => ({ value: item.id, label: item.snippet, hint: `Пул Telegram${item.direction ? ` · ${item.direction}` : ''}` }));
+      .map((item) => ({ value: item.id, label: item.snippet, hint: `Пул оголошень${item.direction ? ` · ${item.direction}` : ''}` }));
     const known = new Set([...own, ...texts].map((option) => option.value));
     // Закріплене, чого вже немає в списках (архів, замінений пул): лишається видимим, щоб його можна було прибрати.
     const missing = values.filter((value) => !known.has(value)).map((value) => ({ value, label: 'Оголошення недоступне', hint: 'в архіві чи прибране' }));

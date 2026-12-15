@@ -36,7 +36,7 @@ export default function PoolSection({ active, query }: { active: boolean; query:
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <p className="m-0 text-sm text-ink-2">
-          {pool ? <>Пул Telegram: <b className="font-mono font-medium tabular-nums text-ink">{pool.summary.total}</b> · вільних сьогодні <b className="font-mono font-medium tabular-nums text-ink">{pool.summary.free}</b>{pool.summary.ending.length ? ` · ${endingText(pool.summary)}` : ''}{pool.summary.expired ? ` · минув термін: ${pool.summary.expired}` : ''}</> : error ? '' : 'Читаю пул…'}
+          {pool ? <>Пул оголошень: <b className="font-mono font-medium tabular-nums text-ink">{pool.summary.total}</b> · вільних сьогодні в Telegram <b className="font-mono font-medium tabular-nums text-ink">{pool.summary.free}</b>{pool.summary.ending.length ? ` · ${endingText(pool.summary)}` : ''}{pool.summary.expired ? ` · минув термін: ${pool.summary.expired}` : ''}</> : error ? '' : 'Читаю пул…'}
         </p>
         <Button variant="outline" size="sm" onClick={() => setOpen(true)}>{pool?.summary.total ? 'Оновити список' : 'Вставити список'}</Button>
       </div>
@@ -60,7 +60,7 @@ export default function PoolSection({ active, query }: { active: boolean; query:
           Обери напрям вище, щоб додати до нього до 6 зображень.
         </p>
       ) : null}
-      {pool && pool.items.length === 0 ? <p className="m-0 rounded-inner border border-line px-4 py-3 text-sm text-ink-2">Пул порожній. Вставте список оголошень: Work OS розпізнає напрям, аудиторію й мову, а на автопості Telegram підбере текст кожному чату й не видасть жоден текст двічі за добу.</p> : null}
+      {pool && pool.items.length === 0 ? <p className="m-0 rounded-inner border border-line px-4 py-3 text-sm text-ink-2">Пул порожній. Вставте список оголошень: Work OS розпізнає напрям, аудиторію й мову, а на автопості Telegram, WhatsApp і Viber (режим «Пул») підбере текст кожному чату й не видасть жоден текст двічі за добу на одній платформі.</p> : null}
       {pool && pool.items.length > 0 && shown.length === 0 ? <p className="m-0 text-sm text-ink-2">{direction && emptyDirections.includes(direction) ? 'Текстів цього напряму в пулі поки немає. Зображення збережуться й підуть із текстами, коли вони з’являться.' : 'За цим фільтром текстів немає.'}</p> : null}
       <ul className="m-0 grid list-none grid-cols-1 gap-2 p-0 @4xl:grid-cols-2">
         {shown.map((item) => (

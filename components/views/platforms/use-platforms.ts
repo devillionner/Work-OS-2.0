@@ -1016,10 +1016,10 @@ export function usePlatforms({ enabledPlatforms, syncRevision, businessDate, act
     const cancelled = Number(body.cancelled || 0);
     toast.push({ message: cancelled ? `Автопост зупинено, скасовано ${cancelled} чатів у черзі.` : 'Активних задач автопоста вже не було.' });
   }); };
-  // У режимі «Оголошення з Бібліотеки» власні фото й текст не потрібні й не надсилаються (інакше запуск перезаписав би збережений власний текст).
-  const startWhatsAppAutopostBatch = (limit: number | null, exclude: string[], perHour = 0) => { const library = Boolean(autopostPlans.whatsapp?.library); if (platform !== 'whatsapp' || (!library && (!whatsappImage || !whatsappCaptionLoaded))) return Promise.resolve(); return wa('whatsapp-autopost-batch', async () => {
+  // У режимах «Оголошення з Бібліотеки» і «Пул оголошень» власні фото й текст не потрібні й не надсилаються (інакше запуск перезаписав би збережений власний текст).
+  const startWhatsAppAutopostBatch = (limit: number | null, exclude: string[], perHour = 0, texts: Record<string, string> = {}) => { const library = Boolean(autopostPlans.whatsapp?.library) || autopostPlans.whatsapp?.source?.mode === 'pool'; if (platform !== 'whatsapp' || (!library && (!whatsappImage || !whatsappCaptionLoaded))) return Promise.resolve(); return wa('whatsapp-autopost-batch', async () => {
     setQuickPublishMode(false); setQuickAdvertisementId(null);
-    const response = await fetch('/api/messenger-automation', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'whatsapp-autopost-batch', ...(library ? {} : { caption: whatsappCaption }), ...(limit ? { limit } : {}), exclude, perHour }) });
+    const response = await fetch('/api/messenger-automation', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'whatsapp-autopost-batch', ...(library ? {} : { caption: whatsappCaption }), ...(limit ? { limit } : {}), exclude, perHour, ...(Object.keys(texts).length ? { texts } : {}) }) });
     const body = await response.json() as { created?: number; skipped?: number; noad?: number; reasons?: Array<{ code: string; count: number }>; more?: boolean; error?: string };
     if (!response.ok) throw new Error(body.error || 'Не вдалося запустити автопост черги.');
     invalidateQueueCache('whatsapp'); announceDataChange('platforms'); await reloadChats.current(true); loadAutopostPlan();
@@ -1043,9 +1043,9 @@ export function usePlatforms({ enabledPlatforms, syncRevision, businessDate, act
     if (!response.ok) throw new Error(body.error || 'Не вдалося виконати дію автопосту Viber.');
     return body;
   };
-  const startViberAutopostBatch = (limit: number | null, exclude: string[], perHour = 0) => { if (platform !== 'viber') return Promise.resolve(); return wa('viber-autopost-batch', async () => {
+  const startViberAutopostBatch = (limit: number | null, exclude: string[], perHour = 0, texts: Record<string, string> = {}) => { if (platform !== 'viber') return Promise.resolve(); return wa('viber-autopost-batch', async () => {
     setQuickPublishMode(false); setQuickAdvertisementId(null);
-    const body = await viberAction('viber-autopost-batch', { ...(limit ? { limit } : {}), exclude, perHour });
+    const body = await viberAction('viber-autopost-batch', { ...(limit ? { limit } : {}), exclude, perHour, ...(Object.keys(texts).length ? { texts } : {}) });
     invalidateQueueCache('viber'); announceDataChange('platforms'); await reloadChats.current(true); loadAutopostPlan();
     const fresh = await readViberAutopost(); if (fresh) applyViberAutopost(fresh);
     const created = Number(body.created || 0); const skipped = Number(body.skipped || 0);

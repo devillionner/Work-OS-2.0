@@ -9,6 +9,8 @@ export type PoolText = {
   id: string; version: number; text: string; language: PoolLanguage; direction: string; audience: PoolAudience; until: string | null; author: string;
   /** Дата (бізнес-доба), коли такий самий текст уже виходив з попереднього пулу: після «Замінити» він сьогодні не видається знову. */
   usedOn?: string | null;
+  /** «Використано сьогодні» на WhatsApp і Viber (`usedOn` — Telegram). */
+  usedBy?: Partial<Record<'telegram' | 'whatsapp' | 'viber', string>>;
 };
 export type PoolChat = {
   id: string; name: string; language: PoolLanguage | null; directions: string[];

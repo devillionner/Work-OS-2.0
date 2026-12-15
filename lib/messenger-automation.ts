@@ -9,9 +9,9 @@ import { followOf, settleAutopostFailure, verifyFromOf } from './messenger-autom
 import { hasWhatsAppAutopostImage, readStoredImage, readWhatsAppAutopostImage, type AutopostMaterialScope } from './whatsapp-autopost-media.ts';
 import { adFitsChat, adImageSettingKey, assignLibraryAds, noAdReason, readAdLastPublished, readLibraryAds, readSelectedAdIds, readSharedSource, type AdChat, type LibraryAd } from './autopost-ads.ts';
 import { cleanAutopostDirection, TELEGRAM_PHOTO_CAPTION_LIMIT, TELEGRAM_TEXT_LIMIT, cleanWhatsAppAutopostCaption, readWhatsAppAutopostCaption, textLength } from './whatsapp-autopost-caption.ts';
-import { POOL_ID_RANGE, isPoolId, confirmPoolText, pickPoolTextForChat, readPoolState, resolvePoolAssignments, summarizePool, type PoolSummary } from './telegram-pool/store.ts';
+import { POOL_ID_RANGE, isPoolId, confirmPoolText, pickPoolTextForChat, poolSourceOn, readPoolState, resolvePoolAssignments, summarizePool, type PoolSummary } from './telegram-pool/store.ts';
 import { effectiveSource, ownMaterialAvailable, readSavedSource, type TelegramSource } from './telegram-pool/source.ts';
-import { poolReasonText, AUDIENCE_LABEL, chatAudience, languageLabel, type PoolAssignment } from './telegram-pool/assign.ts';
+import { poolReasonText, AUDIENCE_LABEL, chatAudience, directionFits, languageLabel, type PoolAssignment } from './telegram-pool/assign.ts';
 import { poolSnippet } from './telegram-pool/parse.ts';
 import { poolAudienceOf, readPoolImageForJob } from './telegram-pool/images.ts';
 import { directionAllowed, parseRules, readChatRules, readChatRulesMany, ruleBadges, type ChatRules } from './chats/profile-rules.ts';
@@ -327,7 +327,7 @@ async function pickPinnedMaterial(db:D1Database,userId:string,chatId:string,plat
   const rows=await db.prepare(`SELECT l.id AS id,l.version AS version,l.uk_text AS uk_text,l.ru_text AS ru_text,l.platforms_json AS platforms_json,l.image_key AS image_key
     FROM json_each(?2) e CROSS JOIN library_items l ON l.id=e.value
     WHERE l.user_id=?1 AND l.kind='advertisement' AND l.archived_at IS NULL`).bind(userId,JSON.stringify(ids)).all<{id:string;version:number;uk_text:string;ru_text:string;platforms_json:string;image_key:string|null}>();
-  const pool=platform==='telegram'&&ids.some(isPoolId)?await readPoolState(db,userId,date):null;
+  const pool=ids.some(isPoolId)?await readPoolState(db,userId,date,'',platform):null;
   const takenToday=pool?.taken??new Set<string>();
   const poolById=new Map((pool?.items??[]).map(item=>[item.id,item]));
   const available:PinnedMaterial[]=[];
@@ -423,13 +423,13 @@ export async function createWhatsAppAutopostJob(db:D1Database,userId:string,inpu
     }
   }
 
-  // Telegram: коли в пулі текстових оголошень є тексти, працює пул (власний текст і Бібліотека лише запасні, коли пулу немає).
+  // Пул оголошень: Telegram — коли в пулі є тексти й власник не вибрав інше; WhatsApp і Viber — коли вибрано «Пул» (3.24.148).
   // Партія приносить уже підібраний текст; задача поза партією («Спробувати ще», після проходу гілок) підбирає його тут, для одного чату.
   let poolChoice:{id:string;version:number;language:'uk'|'ru';text:string}|null=null;
-  if(platform==='telegram'&&input.pool!=='off'&&!pinnedChoice&&!libraryMode){
+  if(input.pool!=='off'&&!pinnedChoice&&!libraryMode){
     if(input.pool)poolChoice=input.pool.choice;
     else{
-      const single=await pickPoolTextForChat(db,userId,chatId,date);
+      const single=await pickPoolTextForChat(db,userId,chatId,date,'',platform);
       if(single.active){
         // Чат із «Лише ці напрямки» інший напрям із пулу не отримує: свого немає — не публікується сьогодні.
         if(!single.pick)throw rules.strict?noDirectionError(rules):new MessengerAutomationError('На сьогодні вільних текстів пулу немає.',409,'pool_empty');
@@ -769,18 +769,27 @@ export async function readAutopostPlan(db:D1Database,userId:string,platformInput
   };
   const strictReady=()=>ready.filter(chat=>{const rules=rulesById.get(chat.id);return Boolean(rules?.strict&&!rules.pinned.length);});
   const libraryActive=await libraryModeOn(db,userId,platform);
-  if(telegram){
-    const state=await readPoolState(db,userId,date);
-    const saved=await readSavedSource(db,userId);
-    const mode=effectiveSource(saved,state.active);
-    plan.source={mode,saved,poolAvailable:state.active,poolTotal:state.items.length,ownAvailable:await ownMaterialAvailable(db,userId,Boolean((await readWhatsAppAutopostCaption(db,userId,'telegram'))?.text))};
+  {
+    // Пул оголошень: Telegram — власний вибір режиму, WhatsApp і Viber — спільний («Пул», «Бібліотека» чи «Власне»), облік текстів окремий для платформи.
+    const state=await readPoolState(db,userId,date,'',platform);
+    let mode:TelegramSource;
+    if(telegram){
+      const saved=await readSavedSource(db,userId);
+      mode=effectiveSource(saved,state.active);
+      plan.source={mode,saved,poolAvailable:state.active,poolTotal:state.items.length,ownAvailable:await ownMaterialAvailable(db,userId,Boolean((await readWhatsAppAutopostCaption(db,userId,'telegram'))?.text))};
+    }else{
+      const saved=await readSharedSource(db,userId);
+      mode=saved==='library'?'library':saved==='pool'&&state.active?'pool':'own';
+      plan.source={mode,saved,poolAvailable:state.active,poolTotal:state.items.length,ownAvailable:true};
+    }
     if(mode==='pool'&&state.active){
       poolActive=true;
-      // Лише вільні сьогодні тексти пулу цих напрямів (інший напрям не підставляється).
-      const freeDirections=new Set(state.items.filter(item=>!state.taken.has(item.id)&&(!item.until||item.until>=date)&&item.direction).map(item=>canonicalDirections([item.direction])[0]?.toLocaleLowerCase('uk-UA')||''));
+      // Лише вільні сьогодні тексти пулу, що підходять напрямам чату («Іноземні мови» — мовам, «Математика — НМТ» — математиці); інший напрям не підставляється.
+      const freeDirections=[...new Set(state.items.filter(item=>!state.taken.has(item.id)&&(!item.until||item.until>=date)&&item.direction).map(item=>item.direction))];
       for(const chat of strictReady()){
         const rules=rulesById.get(chat.id) as ChatRules;
-        if(!rules.directions.some(direction=>freeDirections.has(direction.toLocaleLowerCase('uk-UA'))))markNoDirection(chat);
+        const wanted=rules.directions.map(direction=>(canonicalDirections([direction])[0]||direction).toLocaleLowerCase('uk-UA'));
+        if(!freeDirections.some(direction=>directionFits(wanted,direction)))markNoDirection(chat);
       }
       plan.pool=summarizePool(state,demand);
       if(ready.length>plan.pool.free){
@@ -966,7 +975,7 @@ export async function createWhatsAppAutopostBatch(
   const chosenAds=libraryMode?await readChosenAds(db,userId,platform):[];
   if(libraryMode&&!chosenAds.length)throw new MessengerAutomationError('Обери хоча б одне оголошення.',409,'ads_not_selected');
   // Фото для обох платформ одне, його додають на вкладці автопоста WhatsApp: без нього Viber нічого не відправить.
-  if(platform==='viber'&&!libraryMode&&!await readWhatsAppAutopostImage(db,userId))
+  if(platform==='viber'&&!libraryMode&&!(await poolSourceOn(db,userId,'viber')&&(await readPoolState(db,userId,date,'','viber')).active)&&!await readWhatsAppAutopostImage(db,userId))
     throw new MessengerAutomationError('Для автопосту Viber спершу додай фото на вкладці «Автопост» у WhatsApp.',409,'image_missing');
   const rawLimit=Number(input.limit);
   const limit=Number.isSafeInteger(rawLimit)?Math.max(1,Math.min(AUTOPOST_BATCH_MAX,rawLimit)):AUTOPOST_BATCH_DEFAULT;
@@ -989,15 +998,15 @@ export async function createWhatsAppAutopostBatch(
   let pool:{assigned:Map<string,PoolAssignment>;free:number}|'off'='off';
   let waiting=0;
   // Власний матеріал (вибір власника): пул не читається й не витрачається, усі чати йдуть із власним фото й текстом чи з Бібліотеки.
-  if(platform==='telegram'&&!libraryMode&&(await readSavedSource(db,userId))!=='own'){
-    const state=await readPoolState(db,userId,date);
+  if(!libraryMode&&await poolSourceOn(db,userId,platform)){
+    const state=await readPoolState(db,userId,date,'',platform);
     if(state.active){
       const forced=new Map<string,string>();
       if(input.texts&&typeof input.texts==='object'&&!Array.isArray(input.texts)){
         for(const [chat,ad] of Object.entries(input.texts as Record<string,unknown>))if(typeof ad==='string'&&ad.length<=100)forced.set(chat,ad);
       }
-      const windowIds=candidateList.slice(0,Math.min(limit,AUTOPOST_BATCH_SCAN_MAX)).filter(row=>row.forum!==null).map(row=>row.id);
-      const resolved=await resolvePoolAssignments(db,userId,windowIds,date,{state,forced});
+      const windowIds=candidateList.slice(0,Math.min(limit,AUTOPOST_BATCH_SCAN_MAX)).filter(row=>platform!=='telegram'||row.forum!==null).map(row=>row.id);
+      const resolved=await resolvePoolAssignments(db,userId,windowIds,date,{state,forced,platform});
       pool={assigned:resolved.assigned,free:resolved.free};
     }
   }
@@ -1081,20 +1090,21 @@ export type PoolPreview={
   /** `library` — режим «Оголошення з Бібліотеки»: біля чату назва оголошення, «Змінити» немає; `noad` — чати без підходящого оголошення. */
   kind?:'library';noad?:string[];
 };
-/** Що піде в чати партії Telegram: той самий відбір і той самий підбір текстів, що й у запуску, але без створення задач. */
-export async function previewTelegramPool(db:D1Database,userId:string,input:{limit?:unknown;exclude?:unknown;telegramAccountId:string;texts?:unknown},now:number,date:string):Promise<PoolPreview>{
+/** Що піде в чати партії (пул оголошень, будь-яка платформа): той самий відбір і той самий підбір текстів, що й у запуску, але без створення задач. */
+export async function previewTelegramPool(db:D1Database,userId:string,input:{limit?:unknown;exclude?:unknown;telegramAccountId:string|null;texts?:unknown;platform?:AutopostPlatform},now:number,date:string):Promise<PoolPreview>{
+  const platform=input.platform??'telegram';
   const rawLimit=Number(input.limit);
   const limit=Number.isSafeInteger(rawLimit)?Math.max(1,Math.min(AUTOPOST_BATCH_MAX,rawLimit)):AUTOPOST_BATCH_DEFAULT;
-  { const saved=await readSavedSource(db,userId); if(saved==='own'||saved==='library')return {active:false,items:{},scan:[],waiting:[],options:[]}; }
-  const state=await readPoolState(db,userId,date);
+  if(!await poolSourceOn(db,userId,platform))return {active:false,items:{},scan:[],waiting:[],options:[]};
+  const state=await readPoolState(db,userId,date,'',platform);
   if(!state.active)return {active:false,items:{},scan:[],waiting:[],options:[]};
   const excluded=JSON.stringify(Array.isArray(input.exclude)?input.exclude.filter((id):id is string=>typeof id==='string'&&id.length>0&&id.length<=100).slice(0,200):[]);
-  const candidates=(await readBatchCandidates(db,userId,'telegram',input.telegramAccountId,now,date,excluded)).slice(0,Math.min(limit,AUTOPOST_BATCH_SCAN_MAX));
+  const candidates=(await readBatchCandidates(db,userId,platform,platform==='telegram'?input.telegramAccountId:null,now,date,excluded)).slice(0,Math.min(limit,AUTOPOST_BATCH_SCAN_MAX));
   const forced=new Map<string,string>();
   if(input.texts&&typeof input.texts==='object'&&!Array.isArray(input.texts)){
     for(const [chat,ad] of Object.entries(input.texts as Record<string,unknown>))if(typeof ad==='string'&&ad.length<=100)forced.set(chat,ad);
   }
-  const resolved=await resolvePoolAssignments(db,userId,candidates.filter(row=>row.forum!==null).map(row=>row.id),date,{state,forced});
+  const resolved=await resolvePoolAssignments(db,userId,candidates.filter(row=>platform!=='telegram'||row.forum!==null).map(row=>row.id),date,{state,forced,platform});
   const items:PoolPreview['items']={};
   const chatById=new Map(resolved.chats.map(chat=>[chat.id,chat]));
   for(const [chatId,assignment] of resolved.assigned){
@@ -1105,7 +1115,7 @@ export async function previewTelegramPool(db:D1Database,userId:string,input:{lim
   const options=state.items
     .filter(item=>!state.taken.has(item.id)&&!assignedIds.has(item.id)&&(!item.until||item.until>=date))
     .map(item=>({id:item.id,snippet:poolSnippet(item.text,64),label:[item.direction||'Без напряму',AUDIENCE_LABEL[item.audience],languageLabel(item.language)].join(' · '),direction:item.direction}));
-  return {active:true,items,scan:candidates.filter(row=>row.forum===null).map(row=>row.id),waiting:resolved.waiting,options};
+  return {active:true,items,scan:platform==='telegram'?candidates.filter(row=>row.forum===null).map(row=>row.id):[],waiting:resolved.waiting,options};
 }
 
 /** Що піде в чати партії в режимі «Оголошення з Бібліотеки» (будь-яка платформа): той самий відбір і розподіл, що й у запуску, але без створення задач. */
@@ -1438,8 +1448,8 @@ export async function claimWhatsAppAutopostJob(db:D1Database,userId:string,now:n
     // Пул Telegram: текст видається один раз за добу. Поки задача чекала в черзі, текст могла взяти інша: тоді бере наступний найкращий вільний
     // для цього чату, а коли вільних немає, чат лишається на завтра (задача скасовується, це не збій). Перевірки й повтори, які власник
     // запустив сам (`verify_`, `retry_`, `follow`), текст не міняють.
-    if(poolMaterial&&platform==='telegram'&&!row.request_key.startsWith('verify_')&&!row.request_key.startsWith('retry_')&&!followOf(row.result_json)){
-      const check=await confirmPoolText(db,userId,{id:row.id,chat_id:row.chat_id,advertisement_id:row.advertisement_id},row.published_on);
+    if(poolMaterial&&platform&&!row.request_key.startsWith('verify_')&&!row.request_key.startsWith('retry_')&&!followOf(row.result_json)){
+      const check=await confirmPoolText(db,userId,{id:row.id,chat_id:row.chat_id,advertisement_id:row.advertisement_id},row.published_on,platform);
       if(!check.same){
         if(!check.pick){
           onSkip?.(row,'pool_empty');
@@ -1464,12 +1474,13 @@ export async function claimWhatsAppAutopostJob(db:D1Database,userId:string,now:n
     const verifyMode=row.request_key.startsWith('verify_')||follow==='verify'||follow==='verify2';
     // Текст пулу довший за підпис до фото (1024) іде в Telegram повідомленням без фото.
     // «Без фото» (рішення власника зі списку «Потребують рішення»): лише цей раз, налаштування фото не змінюються.
-    const withoutPhoto=chatRules.noPhoto||row.request_key.startsWith(NO_PHOTO_KEY)||(poolMaterial&&textLength(row.payload_text)>TELEGRAM_PHOTO_CAPTION_LIMIT);
+    const withoutPhoto=chatRules.noPhoto||row.request_key.startsWith(NO_PHOTO_KEY)||(poolMaterial&&platform==='telegram'&&textLength(row.payload_text)>TELEGRAM_PHOTO_CAPTION_LIMIT);
     // Текст пулу Telegram: зображення його напряму (чергуються за чатом і днем); у напряму зображень немає — як раніше, власне фото Telegram.
     // Аудиторія зображення — як у тексту; текст «для всіх» бере аудиторію чату за назвою (у чат мам не піде «Мова для роботи»).
     const poolAudience=poolMaterial?(()=>{try{return poolAudienceOf((JSON.parse(material?.notes||'{}') as {audience?:unknown}).audience);}catch{return 'any' as const;}})():'any';
-    const poolImage=!verifyMode&&!withoutPhoto&&poolMaterial&&platform==='telegram'?await readPoolImageForJob(db,userId,poolDirectionOf(material?.notes)[0]??'',poolAudience!=='any'?poolAudience:chatAudience(chat?.name??'',[]),row.chat_id,row.published_on):null;
-    const image=verifyMode||withoutPhoto?null:poolImage?poolImage:claimLibrary?(material?.image_key?await readStoredImage(db,userId,adImageSettingKey(row.advertisement_id),true):null):await readWhatsAppAutopostImage(db,userId,true,platform==='telegram'?'telegram':'shared');
+    const poolImage=!verifyMode&&!withoutPhoto&&poolMaterial&&platform?await readPoolImageForJob(db,userId,poolDirectionOf(material?.notes)[0]??'',poolAudience!=='any'?poolAudience:chatAudience(chat?.name??'',[]),row.chat_id,row.published_on):null;
+    // WhatsApp і Viber з пулом: без зображення напряму — лише текст (власне фото автопосту належить власному тексту, до чужого не додається).
+    const image=verifyMode||withoutPhoto?null:poolImage?poolImage:poolMaterial&&platform!=='telegram'?null:claimLibrary?(material?.image_key?await readStoredImage(db,userId,adImageSettingKey(row.advertisement_id),true):null):await readWhatsAppAutopostImage(db,userId,true,platform==='telegram'?'telegram':'shared');
     let telegram:WhatsAppAutopostTask['telegram']|undefined;
     if(platform==='telegram'&&chat?.telegram_account_id){
       const [account,thread]=await Promise.all([readTelegramAutopostAccount(db,userId,chat.telegram_account_id),readTelegramThreadState(db,userId,row.chat_id)]);
@@ -1492,7 +1503,7 @@ export async function claimWhatsAppAutopostJob(db:D1Database,userId:string,now:n
         language:row.language,text:row.payload_text,
         media:image?{fileName:image.fileName,contentType:image.contentType,sizeBytes:image.sizeBytes,sha256:image.sha256,base64:image.base64}:null,
         // Правило чату «без фото»: адаптер Viber лише тоді відправляє текст без вкладення (без прапорця відсутнє фото лишається збоєм `image_missing`).
-        ...(chatRules.noPhoto||(claimLibrary&&!image&&!verifyMode)?{textOnly:true}:{}),
+        ...(chatRules.noPhoto||((claimLibrary||poolMaterial)&&!image&&!verifyMode)?{textOnly:true}:{}),
       },
       publishedOn:row.published_on,
       ...(telegram?{telegram}:{}),

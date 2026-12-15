@@ -7,6 +7,8 @@ import type { WhatsAppAutopostProgress } from '@/components/views/platforms/auto
 import { autopostReasonText } from '@/components/views/platforms/autopost-reasons';
 import { useSharedSource } from '@/components/views/platforms/library-ads';
 import { usePoolPreview } from '@/components/views/platforms/use-pool-preview';
+import { PoolRow } from '@/components/views/platforms/pool-row';
+import { PoolPanel } from '@/components/views/platforms/pool-panel';
 import { LivePaceSegment, PaceLine, PaceSegment, secondsPerChat, usePerHour } from '@/components/views/platforms/pace-control';
 import type { AutopostPace } from '@/lib/live-channel';
 
@@ -31,7 +33,7 @@ export function ViberAutopostCard({ material, plan, onLoadPlan, progress, attent
   onDecide: (item: AutopostAttentionItem, decision: AutopostDecision, options?: DecideOptions) => void;
   onDecideMany: (items: AutopostAttentionItem[], decision: AutopostDecision, options?: DecideOptions) => void;
   /** Скільки чатів поставити в партію (null — усі придатні) і які чати прибрано з цього запуску. */
-  onStart: (limit: number | null, exclude: string[], perHour: number) => void;
+  onStart: (limit: number | null, exclude: string[], perHour: number, texts: Record<string, string>) => void;
   onStop: () => void;
   onReset: () => void;
 }) {
@@ -45,7 +47,9 @@ export function ViberAutopostCard({ material, plan, onLoadPlan, progress, attent
 
   const [perHour, setPerHour] = usePerHour('viber');
   const sharedSource = useSharedSource(onLoadPlan);
-  const preview = usePoolPreview(null, plan?.library ? 'viber' : null);
+  const poolMode = plan?.source?.mode === 'pool';
+  const preview = usePoolPreview(null, plan?.library ? 'viber' : null, poolMode ? 'viber' : null);
+  const [poolOpen, setPoolOpen] = useState(false);
   const runnerOffline = runnerConnected === false;
   const blocked = status?.state === 'blocked';
   // Іде партія: runner зайнятий відправкою і про стан Viber окремо не звітує, тож «Viber не відповів» тут було б хибним.
@@ -63,6 +67,7 @@ export function ViberAutopostCard({ material, plan, onLoadPlan, progress, attent
             : { tone: 'idle', text: 'Перевіряю Viber на ПК…' };
 
   return (
+    <>
     <AutopostPanel
       platform="viber"
       title="Автопублікація у Viber"
@@ -86,8 +91,9 @@ export function ViberAutopostCard({ material, plan, onLoadPlan, progress, attent
           <li>Що піде в чати, обираєш у блоці «Що піде в чати»: оголошення з Бібліотеки (з їхніми фото; вибір спільний з WhatsApp і Telegram) або власний текст і фото, які спільні з WhatsApp. Оголошення без фото йде лише текстом.</li>
         </ol>
       )}
-      material={{ ...material, source: { mode: plan?.library ? 'library' : 'own', ownAvailable: true, busy: sharedSource.busy, onChange: (mode) => { if (mode !== 'pool') sharedSource.change(mode); }, library: plan?.library ?? null, onSelectionSaved: onLoadPlan } }}
-      poolPreview={plan?.library ? preview : undefined}
+      material={{ ...material, source: { mode: plan?.library ? 'library' : poolMode ? 'pool' : 'own', poolAvailable: plan?.source ? plan.source.poolAvailable : undefined, ownAvailable: true, busy: sharedSource.busy, onChange: sharedSource.change, onOpenPool: () => setPoolOpen(true), library: plan?.library ?? null, onSelectionSaved: onLoadPlan } }}
+      topSlot={poolMode ? <PoolRow plan={plan} onOpen={() => setPoolOpen(true)} /> : undefined}
+      poolPreview={plan?.library || plan?.pool ? preview : undefined}
       progress={progress}
       attention={attention}
       batchNote={batchNote}
@@ -95,9 +101,11 @@ export function ViberAutopostCard({ material, plan, onLoadPlan, progress, attent
       runnerBlocked={runnerOffline}
       onDecide={onDecide}
       onDecideMany={onDecideMany}
-      onStart={(limit, exclude) => onStart(limit, exclude, perHour)}
+      onStart={(limit, exclude) => { onStart(limit, exclude, perHour, preview.overrides); preview.clear(); }}
       onStop={onStop}
       onReset={onReset}
     />
+    <PoolPanel open={poolOpen} onOpenChange={setPoolOpen} total={plan?.source?.poolTotal ?? 0} onSaved={onLoadPlan} />
+    </>
   );
 }
