@@ -84,7 +84,9 @@ const SEARCH_GROUPS_PER_STEP=24;
 // no groups — the run stops on its current step instead, and «Продовжити» resumes it later.
 const TELEGRAM_EMPTY_SEARCH_LIMIT=10;
 let telegramEmptySearchStreak=0;
-// Контрольний пошук: «Київ» у Telegram завжди повертає рядки (канали й групи), тож порожня відповідь тут — обмеження акаунта.
+// Контрольний пошук: «Київ» у Telegram завжди повертає публічні канали й групи з @ім'ям, тож без жодного такого рядка — обмеження акаунта.
+// 15.12: рахувались усі рядки, а «Київ» знаходить і власні чати акаунта (без @імені), тож обмежений пошук вважався робочим —
+// з 14.12 ~17:00 до 15.12 08:00 понад 1100 кроків плану пройшли з порожнім пошуком і згоріли.
 async function probeTelegramSearch(session){
   try{
     await session.paced();
@@ -92,7 +94,7 @@ async function probeTelegramSearch(session){
     if(typed.flood)return 'flood';
     if(typed.unavailable)return 'empty';
     const rows=await session.readSearchResults();
-    return Array.isArray(rows)&&rows.length>0?'found':'empty';
+    return Array.isArray(rows)&&rows.some(row=>row&&row.username)?'found':'empty';
   }catch{return 'empty';}
 }
 const PAGE_RECOVERY_COOLDOWN_MS=15000;
@@ -1034,7 +1036,8 @@ async function crawlTelegramGroupStep(step,local,onGroupSource=null,onProgress=n
       console.log(`Telegram search «${step.query}»: ${found.groups.length} groups of ${rejected.rows} rows`
         +` (${rejected.channels} channels, ${rejected.nameless} without username, ${rejected.other} other)`
         +`, Show More ${found.expanded?'clicked':'NOT clicked'}`);
-      telegramEmptySearchStreak=rejected.rows>0?0:telegramEmptySearchStreak+1;
+      // Серію обриває лише глобальний результат (рядок з @ім'ям): власні чати без імені видно й тоді, коли пошук обмежено.
+      telegramEmptySearchStreak=found.groups.length>0||rejected.rows-rejected.nameless>0?0:telegramEmptySearchStreak+1;
       if(telegramEmptySearchStreak>=TELEGRAM_EMPTY_SEARCH_LIMIT){
         telegramEmptySearchStreak=0;
         // Десять порожніх пошуків поспіль бувають і чесно: малі міста («Українці Забже», «Дечин чат») груп не мають.
@@ -1141,6 +1144,8 @@ const TELEGRAM_RETRY_SCHEDULE={
 function telegramBlockRetryMs(reason,attempt){
   // Денний бюджет посилань автопошуку вичерпано: той самий крок — після півночі за Києвом, без паузи партії.
   if(reason==='telegram_resolve_budget')return nextKyivMidnightMs()-Date.now()+5*60_000;
+  // Обмеження пошуку тримається й понад 13 годин (14–15.12): повтор кожні 4 год без паузи партії — приєднані групи тим часом переглядаються.
+  if(reason==='telegram_search_throttled'&&attempt>=TELEGRAM_RETRY_SCHEDULE[reason].length)return TELEGRAM_RETRY_SCHEDULE[reason].at(-1)*60_000;
   const minutes=TELEGRAM_RETRY_SCHEDULE[reason]?.[attempt];
   return Number.isFinite(minutes)?minutes*60_000:null;
 }
