@@ -283,19 +283,44 @@ async function notWhileFullscreen() {
   if (fg?.ok && fg.exclusive) throw new DesktopStop('viber_desktop_user_fullscreen', 'env', `гра в повноекранному режимі: ${fg.app || 'гра'}`);
 }
 
+const LAUNCH_GAP_MS = 10 * 60_000;
+const WINDOW_WAIT_MS = 60_000;
+let lastLaunchAt = 0;
+let recovering = null;
+
 /**
  * Запускає Viber Desktop сам, у фоні: згорнутим і без активації (`launch` у viber-uia.ps1), людині лишається її вікно (гра, браузер).
- * Чекає, поки з'явиться головне вікно (до хвилини). Повертає свіжий `status` або кидає `viber_desktop_not_running`.
+ * `force` — процес Viber є, але головного вікна немає навіть після спроби показати сховане: запуск Viber.exe передає керування наявному
+ * екземпляру (Viber одновіконний) і той показує вікно; без `force` наявний процес не чіпаємо. Не частіше за раз на 10 хв.
+ * Чекає, поки з'явиться головне вікно (до хвилини). Повертає свіжий `status` або кидає DesktopStop із кодом `code`.
  */
-async function launchInBackground() {
+async function launchInBackground(code = 'viber_desktop_not_running', force = false) {
   const exe = viberExe();
-  if (!exe) throw new DesktopStop('viber_desktop_not_running', 'env', 'Viber Desktop не встановлено (Viber.exe не знайдено)');
-  const out = await uia('launch', ['-TextBase64', b64(exe)], 90_000);
-  if (!out.ok) throw new DesktopStop('viber_desktop_not_running', 'env', out.detail || 'Viber Desktop не запустився');
-  const status = await waitFor(() => uia('status'), (value) => value.ok && value.running, 60_000, 2000);
-  if (!status) throw new DesktopStop('viber_desktop_not_running', 'env', 'Viber Desktop не запустився за хвилину');
+  if (!exe) throw new DesktopStop(code, 'env', 'Viber Desktop не знайдено, відкрий його вручну');
+  if (Date.now() - lastLaunchAt < LAUNCH_GAP_MS) throw new DesktopStop(code, 'env', 'Viber Desktop запускали менше 10 хв тому, повторю пізніше; можна відкрити його вручну');
+  lastLaunchAt = Date.now();
+  const out = await uia('launch', ['-TextBase64', b64(exe), ...(force ? ['-Button', 'force'] : [])], 90_000);
+  if (!out.ok) throw new DesktopStop(code, 'env', out.detail || 'Viber Desktop не запустився');
+  const status = await waitFor(() => uia('status'), (value) => value.ok, WINDOW_WAIT_MS, 2000);
+  if (!status) throw new DesktopStop(code, 'env', 'Viber Desktop не показав головне вікно за хвилину після запуску');
   await sleep(3000);
   return uia('status');
+}
+
+/**
+ * Приводить Viber до стану «є головне вікно». Не запущений — запускає; процес є без вікна — спершу чекає (`status` сам показує вікно, сховане
+ * в трей, без активації), і лише потім один раз перезапускає Viber.exe. Одночасні виклики ділять одну спробу.
+ */
+function ensureViberWindow(status) {
+  if (status.ok || (status.reason !== 'viber_desktop_not_running' && status.reason !== 'viber_desktop_window_missing')) return Promise.resolve(status);
+  if (!recovering) {
+    recovering = (async () => {
+      if (status.reason === 'viber_desktop_not_running') return launchInBackground('viber_desktop_not_running');
+      const shown = await waitFor(() => uia('status'), (value) => value.ok, 20_000, 2000);
+      return shown || launchInBackground('viber_desktop_window_missing', true);
+    })().finally(() => { recovering = null; });
+  }
+  return recovering;
 }
 
 /** Готує Viber до задачі: запущено, вікно не згорнуте (відновлюється без активації), без модальних діалогів, OCR є. Повертає те, що треба повернути в `finally`. */
@@ -306,9 +331,9 @@ async function prepare(onStep) {
   await notWhileFullscreen();
   if (!(await ocrAvailable())) throw new DesktopStop('viber_ocr_unavailable', 'env', 'немає розпізнавання тексту з кирилицею');
   let status = await uia('status');
-  if (status.reason === 'viber_desktop_not_running') {
-    onStep?.('env', 'запускаю Viber Desktop у фоні');
-    status = await launchInBackground();
+  if (status.reason === 'viber_desktop_not_running' || status.reason === 'viber_desktop_window_missing') {
+    onStep?.('env', status.reason === 'viber_desktop_not_running' ? 'запускаю Viber Desktop у фоні' : 'показую вікно Viber Desktop');
+    status = await ensureViberWindow(status);
   }
   if (!status.ok) throw new DesktopStop(status.reason === 'viber_desktop_window_missing' ? 'viber_desktop_window_missing' : 'viber_desktop_helper_error', 'env', status.detail || '');
   // Viber на час партії завжди стоїть на екрані під усіма вікнами (не за межами: там Qt не оновлює стрічку), його не видно ні поверх гри, ні під нею; після партії
@@ -748,9 +773,9 @@ export async function runViberDesktop(action, payload = {}, { shouldAbort = () =
     if (fg?.ok && fg.exclusive) return { ok: false, status: 'blocked', reason: 'viber_desktop_user_fullscreen', severity: 'env', detail: `гра в повноекранному режимі: ${fg.app || 'гра'}` };
     let status = await uia('status');
     // Viber не запущено: запускаємо сам у фоні, людині нічого запускати не треба (status кличеться лише поки автопост активний чи відкрита картка).
-    if (status.reason === 'viber_desktop_not_running') {
-      try { status = await launchInBackground(); }
-      catch (error) { return { ok: false, status: 'blocked', reason: 'viber_desktop_not_running', severity: 'env', detail: error instanceof DesktopStop ? error.detail : '' }; }
+    if (status.reason === 'viber_desktop_not_running' || status.reason === 'viber_desktop_window_missing') {
+      try { status = await ensureViberWindow(status); }
+      catch (error) { return { ok: false, status: 'blocked', reason: error instanceof DesktopStop ? error.reason : status.reason, severity: 'env', detail: error instanceof DesktopStop ? error.detail : '' }; }
     }
     if (!status.ok) return { ok: false, status: 'blocked', reason: 'viber_desktop_window_missing', severity: 'env', detail: status.detail || status.reason || '' };
     if (!(await ocrAvailable())) return { ok: false, status: 'blocked', reason: 'viber_ocr_unavailable', severity: 'env', detail: 'немає мови OCR для кирилиці' };
