@@ -45,7 +45,7 @@ export type PoolParseResult = {
 
 /** Напрями пулу: стандартні предмети Work OS, «ІТ та шахи» (так їх зберігають профілі чатів) і додаткові напрями скриптів. */
 export const POOL_DIRECTIONS = [
-  'Англійська', 'Німецька', 'Польська', 'Французька', 'Італійська', 'Іспанська', 'Чеська',
+  'Англійська', 'Німецька', 'Польська', 'Французька', 'Італійська', 'Іспанська', 'Чеська', 'Іноземні мови',
   'Математика', 'Шкільні предмети — комплексно', 'Логопедія та дефектологія', 'Малювання', 'ІТ та шахи',
   'Дошкільна підготовка', 'Soft Skills',
 ] as const;
@@ -100,19 +100,35 @@ function isDirectionHeading(line: string): boolean {
   return KEYWORDS.some(([, patterns]) => patterns.some((pattern) => pattern.test(`${clean} `))) && clean.split(' ').length <= 2;
 }
 
-/** Напрям за словами: перший рядок важить утричі; без жодного збігу напряму немає (оголошення підійде будь-якому чату, але з меншим балом). */
+/** Мови, які разом дають напрям «Іноземні мови». */
+export const POOL_LANGUAGE_DIRECTIONS: readonly string[] = ['Англійська', 'Німецька', 'Польська', 'Французька', 'Італійська', 'Іспанська', 'Чеська'];
+// «іноземна мова», «мовний бар'єр» без назви мови — оголошення про всі мови школи (власник 2026-12-15).
+const OTHER_LANGUAGES = /(?<![\p{L}])(?:та|і|й|and)\s+інш\p{L}*\s+(?:іноземн\p{L}*\s+)?мов/iu;
+// Семестр, оцінки, контрольні без назви предмета — школа загалом.
+const SCHOOL_GENERAL = /(?<![\p{L}])(?:семестр|оцінк|оцінок|щоденник|контрольн|шкільн\p{L}*\s+програм|домашн\p{L}*\s+завдан|успішн|прогалин|1[0-2]\s*бал|бал(?:ів|и)(?![\p{L}])|табел)/giu;
+const FOREIGN_LANGUAGES = /(?<![\p{L}])(?:іноземн\p{L}*\s+мов|иностранн\p{L}*\s+язык|мовн\p{L}*\s+бар[’'ʼ]?[єе]р|языков\p{L}*\s+барьер|мовн\p{L}*\s+мрі|нов\p{L}*\s+мов)/iu;
+/**
+ * Напрям за словами: перший рядок важить утричі; без жодного збігу напряму немає (оголошення підійде будь-якому чату, але з меншим балом).
+ * Дві й більше мови («Англійська, німецька, польська», «Англійська та інші мови») або «іноземна мова» без назви мови — «Іноземні мови».
+ * Семестр, оцінки, контрольні без жодного предмета — «Шкільні предмети — комплексно».
+ */
 export function detectDirection(text: string): string {
   const lines = text.split('\n').map((line) => line.trim()).filter(Boolean);
   const title = lines.slice(0, 2).join('\n');
   let best = ''; let bestScore = 0;
+  const languages = new Set<string>();
   for (const [direction, patterns] of KEYWORDS) {
     let score = 0;
     for (const pattern of patterns) {
       const global = new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`);
       score += (text.match(global)?.length ?? 0) + (title.match(global)?.length ?? 0) * 2;
     }
+    if (score > 0 && POOL_LANGUAGE_DIRECTIONS.includes(direction)) languages.add(direction);
     if (score > bestScore) { best = direction; bestScore = score; }
   }
+  if (POOL_LANGUAGE_DIRECTIONS.includes(best) && (languages.size >= 2 || OTHER_LANGUAGES.test(text))) return 'Іноземні мови';
+  if (!languages.size && FOREIGN_LANGUAGES.test(text) && (!best || bestScore <= 1)) return 'Іноземні мови';
+  if (!best && (text.match(SCHOOL_GENERAL)?.length ?? 0) >= 2) return 'Шкільні предмети — комплексно';
   return bestScore >= 1 ? best : '';
 }
 

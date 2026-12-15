@@ -3,7 +3,7 @@
  * Розподіл жадібний за всією партією: спершу чат із найменшим вибором, тож найкращі тексти не забирають перші чати.
  */
 import { canonicalDirection } from '../directions.ts';
-import type { PoolAudience, PoolLanguage } from './parse.ts';
+import { POOL_LANGUAGE_DIRECTIONS, type PoolAudience, type PoolLanguage } from './parse.ts';
 
 export type PoolText = {
   id: string; version: number; text: string; language: PoolLanguage; direction: string; audience: PoolAudience; until: string | null; author: string;
@@ -27,6 +27,21 @@ export type PoolReason =
 export type PoolAssignment = { chatId: string; text: PoolText; score: number; reason: PoolReason; repeat: boolean };
 
 const sameDirection = (a: string, b: string) => Boolean(a) && Boolean(b) && canonicalDirection(a).toLocaleLowerCase('uk-UA') === canonicalDirection(b).toLocaleLowerCase('uk-UA');
+const LANGUAGE_KEYS = new Set(POOL_LANGUAGE_DIRECTIONS.map((value) => value.toLocaleLowerCase('uk-UA')));
+const FOREIGN_KEY = 'іноземні мови';
+const SCHOOL_KEY = 'шкільні предмети — комплексно';
+const SCHOOL_KEYS = new Set([SCHOOL_KEY, 'математика']);
+/**
+ * Чи підходить напрям тексту чату: «Іноземні мови» — чату будь-якої мови (і навпаки),
+ * «Шкільні предмети — комплексно» — чату математики чи шкільних предметів.
+ */
+export function directionFits(wanted: readonly string[], direction: string): boolean {
+  const key = canonicalDirection(direction).toLocaleLowerCase('uk-UA');
+  if (wanted.includes(key)) return true;
+  if (key === FOREIGN_KEY) return wanted.some((value) => LANGUAGE_KEYS.has(value));
+  if (key === SCHOOL_KEY) return wanted.some((value) => SCHOOL_KEYS.has(value));
+  return LANGUAGE_KEYS.has(key) && wanted.includes(FOREIGN_KEY);
+}
 const normalized = (values: readonly string[]) => values.map((value) => canonicalDirection(value).toLocaleLowerCase('uk-UA')).filter(Boolean);
 
 /** Аудиторія чату за назвою: мами, діти, школа — діти/батьки; робота, барахолка, «Українці в …» — дорослі. */
@@ -42,7 +57,7 @@ export function scoreChatText(chat: PoolChat, text: PoolText, used: ReadonlyMap<
   let score = 0;
   if (wanted.length === 0) score += 10;
   else if (!text.direction) score += 10;
-  else if (wanted.includes(canonicalDirection(text.direction).toLocaleLowerCase('uk-UA'))) score += 100;
+  else if (directionFits(wanted, text.direction)) score += 100;
   if (chat.language) score += text.language === chat.language ? 30 : -40;
   if (text.audience !== 'any' && audience !== 'any') score += text.audience === audience ? 15 : -25;
   else if (text.audience === 'any' || audience === 'any') score += 3;
@@ -72,7 +87,7 @@ export function assignPoolTexts(chats: readonly PoolChat[], texts: readonly Pool
     const wanted = wantedOf.get(chat.id) ?? [];
     const key = canonicalDirection(text.direction).toLocaleLowerCase('uk-UA');
     const reason: PoolReason = wanted.length === 0 || !text.direction ? { kind: 'general' }
-      : wanted.includes(key) ? { kind: 'match' }
+      : directionFits(wanted, text.direction) ? { kind: 'match' }
         : { kind: 'other', wanted: chat.directions.map((value) => canonicalDirection(value)).filter(Boolean), exhausted: wanted.some((direction) => (total.get(direction) ?? 0) > 0) };
     assigned.set(chat.id, { chatId: chat.id, text, score, reason, repeat: chat.recent.has(text.id) });
   };
@@ -80,7 +95,7 @@ export function assignPoolTexts(chats: readonly PoolChat[], texts: readonly Pool
     let pick: { text: PoolText; score: number } | null = null;
     const wanted = wantedOf.get(chat.id) ?? [];
     for (const text of free.values()) {
-      if (chat.strict && wanted.length && !wanted.includes(canonicalDirection(text.direction).toLocaleLowerCase('uk-UA'))) continue;
+      if (chat.strict && wanted.length && !directionFits(wanted, text.direction)) continue;
       const score = scoreChatText(chat, text, used, audienceOf.get(chat.id) ?? 'any');
       if (!pick || score > pick.score) pick = { text, score };
     }
@@ -99,7 +114,7 @@ export function assignPoolTexts(chats: readonly PoolChat[], texts: readonly Pool
     const wanted = wantedOf.get(chat.id) ?? [];
     if (!wanted.length) return Number.POSITIVE_INFINITY;
     let count = 0;
-    for (const text of free.values()) if (wanted.includes(canonicalDirection(text.direction).toLocaleLowerCase('uk-UA'))) count += 1;
+    for (const text of free.values()) if (directionFits(wanted, text.direction)) count += 1;
     return count === 0 ? Number.POSITIVE_INFINITY : count;
   };
   const waiting: string[] = [];
