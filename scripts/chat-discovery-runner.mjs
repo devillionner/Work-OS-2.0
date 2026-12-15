@@ -1715,6 +1715,9 @@ async function handleRunSourceStep(job){
     if(await scanJoinedDuringHold(job,cursor,plan.length))return;
     deferTelegramStep(job,hold);return;
   }
+  // Повтор після обмеження пошуку: серія порожніх пошуків почалась би з нуля, і кожен повтор спалював би ще 10 кроків плану
+  // (15.12 08:46: повтор пройшов 10 міст впусту і став на «retry 1» знову). Перший же порожній пошук одразу перевіряє контрольним.
+  if(hold&&hold.reason==='telegram_search_throttled'&&step.kind==='search')telegramEmptySearchStreak=TELEGRAM_EMPTY_SEARCH_LIMIT-1;
   const crawled=await crawlTelegramGroupStep(step,{runId:job.runId},(source,username)=>{
     streamed.add(String(username).toLowerCase());
     sendLive(liveWs,{type:'source_result',process:'discovery_run',runId:job.runId,partial:true,
