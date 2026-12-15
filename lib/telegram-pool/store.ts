@@ -7,6 +7,7 @@
 import { canonicalDirection } from '../directions.ts';
 import { poolGrams, findDuplicate, poolSnippet, POOL_TEXT_LIMIT, type PoolAudience, type PoolLanguage } from './parse.ts';
 import { readSavedSource } from './source.ts';
+import { readPoolImageIndex } from './images.ts';
 import { assignPoolTexts, chatAudience, type PoolAssignment, type PoolChat, type PoolText } from './assign.ts';
 
 export const POOL_ID_PREFIX = 'tgp_';
@@ -242,10 +243,11 @@ export async function savePool(db: D1Database, userId: string, input: { mode: 'r
 
 /** Тексти пулу для перегляду: з позначкою «вільний сьогодні» (взяті задачами Telegram за добу — ні). */
 export async function readPoolForUi(db: D1Database, userId: string, date: string) {
-  const state = await readPoolState(db, userId, date);
+  const [state, images] = await Promise.all([readPoolState(db, userId, date), readPoolImageIndex(db, userId)]);
   const summary = summarizePool(state);
   return {
     summary,
+    images,
     items: state.items.map((item) => ({
       id: item.id, text: item.text, snippet: poolSnippet(item.text, 80), language: item.language, direction: item.direction, audience: item.audience, until: item.until, author: item.author,
       expired: Boolean(item.until && item.until < date), free: !state.taken.has(item.id) && !(item.until && item.until < date),

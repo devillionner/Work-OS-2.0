@@ -7,6 +7,7 @@ import { useToast } from '@/components/ui/toast';
 import { PoolPanel } from '@/components/views/platforms/pool-panel';
 import { AUDIENCE_NAMES, endingText, fetchPool, type PoolView } from '@/components/views/platforms/pool-types';
 import { humanError } from '@/components/ui/human-error';
+import { PoolImages } from '@/components/views/library/pool-images';
 
 /**
  * Пул текстових оголошень автопосту Telegram у Бібліотеці: той самий список, що в картці автопосту (вставка, заміна, додавання там же).
@@ -40,6 +41,16 @@ export default function PoolSection({ active, query }: { active: boolean; query:
           <Chip pressed={direction === null} onClick={() => setDirection(null)}>Усі напрями</Chip>
           {pool.summary.byDirection.map((entry) => <Chip key={entry.direction || 'none'} pressed={direction === (entry.direction || 'Без напряму')} onClick={() => setDirection(entry.direction || 'Без напряму')}>{entry.direction || 'Без напряму'} <span className="font-mono tabular-nums text-ink-2">{entry.free}/{entry.total}</span></Chip>)}
         </fieldset>
+      ) : null}
+      {pool && direction && direction !== 'Без напряму' ? (
+        <PoolImages direction={direction} images={pool.images ?? {}} onChange={(images) => setPool((current) => (current ? { ...current, images } : current))} />
+      ) : pool && pool.items.length > 0 ? (
+        <p className="m-0 text-xs text-ink-2">
+          {Object.keys(pool.images ?? {}).length
+            ? `Зображення: ${Object.entries(pool.images ?? {}).map(([name, list]) => `${name} ${list.length}`).join(' · ')}. `
+            : 'Зображень до текстів ще немає. '}
+          Обери напрям вище, щоб додати до нього до 6 зображень.
+        </p>
       ) : null}
       {pool && pool.items.length === 0 ? <p className="m-0 rounded-inner border border-line px-4 py-3 text-sm text-ink-2">Пул порожній. Вставте список оголошень: Work OS розпізнає напрям, аудиторію й мову, а на автопості Telegram підбере текст кожному чату й не видасть жоден текст двічі за добу.</p> : null}
       {pool && pool.items.length > 0 && shown.length === 0 ? <p className="m-0 text-sm text-ink-2">За цим фільтром текстів немає.</p> : null}
