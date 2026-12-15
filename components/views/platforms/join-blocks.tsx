@@ -261,7 +261,7 @@ function BlockCard({ id, number, added, size, chats, current, filling, open, onT
           {compact.length ? (
             <>
               <button type="button" aria-expanded={restOpen} aria-controls={restId} onClick={toggleRest} className="flex min-h-11 items-center justify-center gap-2 rounded-full px-4 text-sm text-ink-2 outline-none transition-colors hover:bg-ink/5 hover:text-ink focus-visible:ring-2 focus-visible:ring-line-strong">
-                {restOpen ? <>Сховати <span className="font-mono tabular-nums">{compact.length}</span> {chatsWord(compact.length)}</> : <>Ще <span className="font-mono tabular-nums">{compact.length}</span> {chatsWord(compact.length)} у блоці</>}
+                <span className="tabular-nums">{restOpen ? `Сховати ${compact.length} ${chatsWord(compact.length)}` : `Ще ${compact.length} ${chatsWord(compact.length)} у блоці`}</span>
                 <ChevronDown aria-hidden="true" strokeWidth={1.5} className={restOpen ? 'size-4 shrink-0 rotate-180 transition-transform' : 'size-4 shrink-0 transition-transform'} />
               </button>
               {restOpen ? (
