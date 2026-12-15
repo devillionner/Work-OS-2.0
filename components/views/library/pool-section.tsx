@@ -8,6 +8,7 @@ import { PoolPanel } from '@/components/views/platforms/pool-panel';
 import { AUDIENCE_NAMES, endingText, fetchPool, type PoolView } from '@/components/views/platforms/pool-types';
 import { humanError } from '@/components/ui/human-error';
 import { PoolImages } from '@/components/views/library/pool-images';
+import { POOL_DIRECTIONS } from '@/lib/telegram-pool/parse';
 
 /**
  * Пул текстових оголошень автопосту Telegram у Бібліотеці: той самий список, що в картці автопосту (вставка, заміна, додавання там же).
@@ -24,6 +25,11 @@ export default function PoolSection({ active, query }: { active: boolean; query:
   const needle = query.trim().toLocaleLowerCase('uk');
   const shown = useMemo(() => (pool?.items ?? []).filter((item) => (direction === null || (item.direction || 'Без напряму') === direction)
     && (!needle || item.text.toLocaleLowerCase('uk').includes(needle) || item.direction.toLocaleLowerCase('uk').includes(needle))), [pool, direction, needle]);
+  const emptyDirections = useMemo(() => {
+    const present = new Set((pool?.summary.byDirection ?? []).map((entry) => entry.direction));
+    const names = [...POOL_DIRECTIONS, ...Object.keys(pool?.images ?? {})];
+    return [...new Set(names)].filter((name) => !present.has(name));
+  }, [pool]);
   const copy = (text: string) => { void navigator.clipboard.writeText(text).then(() => toast.push({ message: 'Текст скопійовано.' }), () => toast.push({ message: 'Не вдалося скопіювати текст.' })); };
 
   return (
@@ -35,11 +41,13 @@ export default function PoolSection({ active, query }: { active: boolean; query:
         <Button variant="outline" size="sm" onClick={() => setOpen(true)}>{pool?.summary.total ? 'Оновити список' : 'Вставити список'}</Button>
       </div>
       {error ? <div className="flex flex-wrap items-center gap-3"><p role="alert" className="m-0 text-sm text-hot">{error}</p><Button variant="outline" size="sm" onClick={load}>Спробувати ще раз</Button></div> : null}
-      {pool && pool.summary.byDirection.length > 1 ? (
+      {pool ? (
         <fieldset className="hide-scrollbar m-0 flex min-w-0 items-center gap-2 overflow-x-auto border-0 p-0">
           <legend className="sr-only">Фільтр пулу за напрямом</legend>
           <Chip pressed={direction === null} onClick={() => setDirection(null)}>Усі напрями</Chip>
           {pool.summary.byDirection.map((entry) => <Chip key={entry.direction || 'none'} pressed={direction === (entry.direction || 'Без напряму')} onClick={() => setDirection(entry.direction || 'Без напряму')}>{entry.direction || 'Без напряму'} <span className="font-mono tabular-nums text-ink-2">{entry.free}/{entry.total}</span></Chip>)}
+          {/* Напрями без текстів теж мають чіп: їхні зображення можна додати чи змінити, поки текстів немає (власник 2026-12-15). */}
+          {emptyDirections.map((name) => <Chip key={name} pressed={direction === name} onClick={() => setDirection(name)}>{name} <span className="font-mono tabular-nums text-ink-3">{(pool.images?.[name] ?? []).length ? `${(pool.images?.[name] ?? []).length} фото` : '0'}</span></Chip>)}
         </fieldset>
       ) : null}
       {pool && direction && direction !== 'Без напряму' ? (
@@ -53,7 +61,7 @@ export default function PoolSection({ active, query }: { active: boolean; query:
         </p>
       ) : null}
       {pool && pool.items.length === 0 ? <p className="m-0 rounded-inner border border-line px-4 py-3 text-sm text-ink-2">Пул порожній. Вставте список оголошень: Work OS розпізнає напрям, аудиторію й мову, а на автопості Telegram підбере текст кожному чату й не видасть жоден текст двічі за добу.</p> : null}
-      {pool && pool.items.length > 0 && shown.length === 0 ? <p className="m-0 text-sm text-ink-2">За цим фільтром текстів немає.</p> : null}
+      {pool && pool.items.length > 0 && shown.length === 0 ? <p className="m-0 text-sm text-ink-2">{direction && emptyDirections.includes(direction) ? 'Текстів цього напряму в пулі поки немає. Зображення збережуться й підуть із текстами, коли вони з’являться.' : 'За цим фільтром текстів немає.'}</p> : null}
       <ul className="m-0 grid list-none grid-cols-1 gap-2 p-0 @4xl:grid-cols-2">
         {shown.map((item) => (
           <li key={item.id} className="flex flex-col gap-1.5 rounded-inner border border-line p-3">
