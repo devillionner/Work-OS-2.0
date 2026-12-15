@@ -33,13 +33,15 @@ const SCHOOL_KEY = 'шкільні предмети — комплексно';
 const SCHOOL_KEYS = new Set([SCHOOL_KEY, 'математика']);
 /**
  * Чи підходить напрям тексту чату: «Іноземні мови» — чату будь-якої мови (і навпаки),
- * «Шкільні предмети — комплексно» — чату математики чи шкільних предметів.
+ * «Шкільні предмети — комплексно» — чату математики чи шкільних предметів, «Математика — НМТ» — чату свого предмета.
  */
 export function directionFits(wanted: readonly string[], direction: string): boolean {
   const key = canonicalDirection(direction).toLocaleLowerCase('uk-UA');
   if (wanted.includes(key)) return true;
   if (key === FOREIGN_KEY) return wanted.some((value) => LANGUAGE_KEYS.has(value));
   if (key === SCHOOL_KEY) return wanted.some((value) => SCHOOL_KEYS.has(value));
+  // «Математика — НМТ» іде в чати свого предмета (математики чи англійської).
+  if (key.endsWith(' — нмт')) return wanted.includes(key.slice(0, -' — нмт'.length)) || (key.startsWith('математика') && wanted.includes(SCHOOL_KEY));
   return LANGUAGE_KEYS.has(key) && wanted.includes(FOREIGN_KEY);
 }
 const normalized = (values: readonly string[]) => values.map((value) => canonicalDirection(value).toLocaleLowerCase('uk-UA')).filter(Boolean);
