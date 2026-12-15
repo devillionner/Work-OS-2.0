@@ -48,13 +48,17 @@ export function parseScanMemory(raw){
 }
 
 /** When this group may be opened again: a day after a scan that found invites, a week after one that did not. */
-export function groupRescanDueAt(entry){
-  return entry.at+(entry.invites>0?PRODUCTIVE_RESCAN_MS:BARREN_RESCAN_MS);
+// Групи, де власник учасник (ключ «peer:…»), — найкраще джерело цільових (15.12: 4 із 7 цільових WhatsApp), і нові
+// повідомлення там щодня: без посилань — повтор через 3 дні, а не через тиждень.
+export const JOINED_BARREN_RESCAN_MS=3*24*60*60*1000;
+export function groupRescanDueAt(entry,key=''){
+  const barren=String(key).startsWith('peer:')?JOINED_BARREN_RESCAN_MS:BARREN_RESCAN_MS;
+  return entry.at+(entry.invites>0?PRODUCTIVE_RESCAN_MS:barren);
 }
 
 export function isGroupScanDue(memory,username,now){
   const entry=memory[normalizeUsername(username)];
-  return !entry||groupRescanDueAt(entry)<=now;
+  return !entry||groupRescanDueAt(entry,username)<=now;
 }
 
 /**
@@ -83,7 +87,8 @@ export function rememberScannedGroups(memory,scans,now){
 /** The groups a daily run should reopen first: known invite sources whose cooldown has passed, oldest first. */
 export function productiveGroupsDue(memory,now,limit=MAX_REVISIT_GROUPS){
   return Object.entries(memory)
-    .filter(([,entry])=>entry.invites>0&&groupRescanDueAt(entry)<=now)
+    // Групи за номером (peer:…) переглядає крок приєднаних груп, а не план повтору за @ім'ям.
+    .filter(([key,entry])=>!key.startsWith('peer:')&&entry.invites>0&&groupRescanDueAt(entry,key)<=now)
     .sort((a,b)=>a[1].at-b[1].at)
     .slice(0,Math.max(0,limit))
     .map(([username])=>username);

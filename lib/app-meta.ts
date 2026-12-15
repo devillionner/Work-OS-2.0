@@ -1,8 +1,9 @@
-export const APP_VERSION = '3.24.136';
+export const APP_VERSION = '3.24.137';
 export const APP_RELEASE_DATE = '2026-12-14';
 
 // User-facing copy only. Keep each note short and plain; technical details belong in docs and commits.
 export const APP_CHANGES = [
+  'Твої групи Telegram — найкраще джерело цільових чатів WhatsApp; ті, де посилань не було, автопошук тепер переглядає знову через 3 дні, а не через тиждень.',
   'Facebook як джерело автопошуку — раз на 3 хв замість 5: за ніч 51 запит дав 101 посилання.',
   'Відкликане посилання WhatsApp (відповідь «not-authorized») автопошук одразу позначає недійсним, а не перевіряє тричі по кілька хвилин.',
   'Спільноти з чужих посилань: автопошук читає описи всіх їхніх підгруп і передає посилання з них на перевірку; у підгрупу з власним посиланням в описі не вступає.',
