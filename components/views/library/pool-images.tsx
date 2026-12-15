@@ -3,17 +3,21 @@
 import { useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Select } from '@/components/ui/select';
 import { useToast } from '@/components/ui/toast';
 import { humanError } from '@/components/ui/human-error';
 import { compressImage } from '@/components/views/library/image-compress';
-import { POOL_LANGUAGE_DIRECTIONS } from '@/lib/telegram-pool/parse';
+import { POOL_LANGUAGE_DIRECTIONS, type PoolAudience } from '@/lib/telegram-pool/parse';
+import type { PoolImageView } from '@/components/views/platforms/pool-types';
 
 const LIMIT = 6;
-type Images = Record<string, string[]>;
+type Images = Record<string, PoolImageView[]>;
+const AUDIENCE_OPTIONS: Array<[PoolAudience, string]> = [['any', 'Для всіх'], ['kids', 'Для дітей'], ['adults', 'Для дорослих']];
 
 /**
  * Зображення одного напряму пулу Telegram: до 6, автопост додає одне з них до тексту цього напряму й чергує їх між днями.
  * Зберігаються одразу (кожне — окремий запит), видалення теж одразу: це не текст, який можна втратити.
+ * Аудиторія зображення: дитячі не підуть із текстом для дорослих і навпаки («Для всіх» — з будь-яким).
  */
 export function PoolImages({ direction, images, onChange }: { direction: string; images: Images; onChange: (images: Images) => void }) {
   const toast = useToast();
@@ -46,6 +50,24 @@ export function PoolImages({ direction, images, onChange }: { direction: string;
     }
   };
 
+  const setAudience = async (sha: string, audience: PoolAudience) => {
+    setBusy(true);
+    try {
+      const data = new FormData();
+      data.append('poolDirection', direction);
+      data.append('pool', sha);
+      data.append('poolAudience', audience);
+      const response = await fetch('/api/library/image', { method: 'POST', body: data });
+      const body = await response.json().catch(() => ({})) as { images?: Images; error?: string };
+      if (!response.ok || !body.images) throw new Error(body.error || 'Не вдалося змінити аудиторію зображення.');
+      onChange(body.images);
+    } catch (reason) {
+      toast.push({ message: humanError(reason, 'Не вдалося змінити аудиторію зображення.'), tone: 'hot' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const remove = async (sha: string) => {
     setBusy(true);
     try {
@@ -68,18 +90,23 @@ export function PoolImages({ direction, images, onChange }: { direction: string;
         <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" multiple hidden onChange={(event) => { const files = [...(event.target.files ?? [])]; event.target.value = ''; if (files.length) void upload(files); }} />
       </div>
       {list.length ? (
-        <ul className="m-0 flex list-none flex-wrap gap-2 p-0">
-          {list.map((sha, index) => (
-            <li key={sha} className="relative size-24 overflow-hidden rounded-field border border-line bg-cover bg-center" style={{ backgroundImage: `url(/api/library/image?pool=${sha})` }}>
-              <span className="sr-only">Зображення {index + 1}</span>
-              <Button variant="ghost" size="sm" className="absolute right-1 top-1 size-7 p-0" disabled={busy} aria-label={`Видалити зображення ${index + 1}`} onClick={() => void remove(sha)}><X aria-hidden="true" className="size-3.5" strokeWidth={1.5} /></Button>
+        <ul className="m-0 flex list-none flex-wrap gap-3 p-0">
+          {list.map(({ sha, audience }, index) => (
+            <li key={sha} className="flex w-36 flex-col gap-1.5">
+              <div className="relative aspect-square overflow-hidden rounded-field border border-line bg-cover bg-center" style={{ backgroundImage: `url(/api/library/image?pool=${sha})` }}>
+                <span className="sr-only">Зображення {index + 1}</span>
+                <Button variant="ghost" size="sm" className="absolute right-1 top-1 size-7 p-0" disabled={busy} aria-label={`Видалити зображення ${index + 1}`} onClick={() => void remove(sha)}><X aria-hidden="true" className="size-3.5" strokeWidth={1.5} /></Button>
+              </div>
+              <Select aria-label={`Для кого зображення ${index + 1}`} value={audience} disabled={busy} onChange={(event) => void setAudience(sha, event.target.value as PoolAudience)}>
+                {AUDIENCE_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </Select>
             </li>
           ))}
         </ul>
       ) : null}
       <p className="m-0 text-xs text-ink-2">
         {borrowed ? 'Поки своїх немає, тексти цього напряму беруть зображення «Іноземні мови». ' : ''}
-        Автопост додає до тексту цього напряму одне із зображень і чергує їх: у тому самому чаті день за днем ідуть різні. Текст понад 1024 символи йде без зображення.
+        Автопост додає до тексту цього напряму одне із зображень і чергує їх: у тому самому чаті день за днем ідуть різні. Зображення «Для дітей» не йде з текстом для дорослих і навпаки; текст для всіх бере аудиторію чату за назвою. Текст понад 1024 символи йде без зображення.
       </p>
     </section>
   );

@@ -11,9 +11,9 @@ import { adFitsChat, adImageSettingKey, assignLibraryAds, noAdReason, readAdLast
 import { cleanAutopostDirection, TELEGRAM_PHOTO_CAPTION_LIMIT, TELEGRAM_TEXT_LIMIT, cleanWhatsAppAutopostCaption, readWhatsAppAutopostCaption, textLength } from './whatsapp-autopost-caption.ts';
 import { POOL_ID_RANGE, isPoolId, confirmPoolText, pickPoolTextForChat, readPoolState, resolvePoolAssignments, summarizePool, type PoolSummary } from './telegram-pool/store.ts';
 import { effectiveSource, ownMaterialAvailable, readSavedSource, type TelegramSource } from './telegram-pool/source.ts';
-import { poolReasonText, AUDIENCE_LABEL, languageLabel, type PoolAssignment } from './telegram-pool/assign.ts';
+import { poolReasonText, AUDIENCE_LABEL, chatAudience, languageLabel, type PoolAssignment } from './telegram-pool/assign.ts';
 import { poolSnippet } from './telegram-pool/parse.ts';
-import { readPoolImageForJob } from './telegram-pool/images.ts';
+import { poolAudienceOf, readPoolImageForJob } from './telegram-pool/images.ts';
 import { directionAllowed, parseRules, readChatRules, readChatRulesMany, ruleBadges, type ChatRules } from './chats/profile-rules.ts';
 import { pickThreadForAd } from './telegram-thread-pick.ts';
 import { applyTelegramScan, parseTelegramScan, readTelegramAutopostAccount, readTelegramThreadChoices, readTelegramThreadState, type TelegramThreadChoice, type TelegramTopic } from './telegram-autopost.ts';
@@ -1466,7 +1466,9 @@ export async function claimWhatsAppAutopostJob(db:D1Database,userId:string,now:n
     // «Без фото» (рішення власника зі списку «Потребують рішення»): лише цей раз, налаштування фото не змінюються.
     const withoutPhoto=chatRules.noPhoto||row.request_key.startsWith(NO_PHOTO_KEY)||(poolMaterial&&textLength(row.payload_text)>TELEGRAM_PHOTO_CAPTION_LIMIT);
     // Текст пулу Telegram: зображення його напряму (чергуються за чатом і днем); у напряму зображень немає — як раніше, власне фото Telegram.
-    const poolImage=!verifyMode&&!withoutPhoto&&poolMaterial&&platform==='telegram'?await readPoolImageForJob(db,userId,poolDirectionOf(material?.notes)[0]??'',row.chat_id,row.published_on):null;
+    // Аудиторія зображення — як у тексту; текст «для всіх» бере аудиторію чату за назвою (у чат мам не піде «Мова для роботи»).
+    const poolAudience=poolMaterial?(()=>{try{return poolAudienceOf((JSON.parse(material?.notes||'{}') as {audience?:unknown}).audience);}catch{return 'any' as const;}})():'any';
+    const poolImage=!verifyMode&&!withoutPhoto&&poolMaterial&&platform==='telegram'?await readPoolImageForJob(db,userId,poolDirectionOf(material?.notes)[0]??'',poolAudience!=='any'?poolAudience:chatAudience(chat?.name??'',[]),row.chat_id,row.published_on):null;
     const image=verifyMode||withoutPhoto?null:poolImage?poolImage:claimLibrary?(material?.image_key?await readStoredImage(db,userId,adImageSettingKey(row.advertisement_id),true):null):await readWhatsAppAutopostImage(db,userId,true,platform==='telegram'?'telegram':'shared');
     let telegram:WhatsAppAutopostTask['telegram']|undefined;
     if(platform==='telegram'&&chat?.telegram_account_id){

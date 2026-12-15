@@ -6,8 +6,9 @@ export type PoolItemView = {
   id: string; text: string; snippet: string; language: PoolLanguage; direction: string; audience: PoolAudience; until: string | null; author: string;
   expired: boolean; free: boolean;
 };
-/** Зображення пулу за напрямами: SHA-256 кожного (`/api/library/image?pool=<sha>`). */
-export type PoolView = { summary: PoolSummary; items: PoolItemView[]; images?: Record<string, string[]> };
+/** Зображення пулу за напрямами: SHA-256 кожного (`/api/library/image?pool=<sha>`) і для кого воно. */
+export type PoolImageView = { sha: string; audience: PoolAudience };
+export type PoolView = { summary: PoolSummary; items: PoolItemView[]; images?: Record<string, PoolImageView[]> };
 
 /** Що піде в чати партії: підібраний текст кожному чату й вільні тексти для ручної заміни (`telegram-pool-preview`). */
 export type PoolPreview = {

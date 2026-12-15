@@ -4,7 +4,7 @@ import { readBoundedMultipartForm } from '@/lib/http-form';
 import { sameOrigin } from '@/lib/http-json';
 import { adImageSettingKey } from '@/lib/autopost-ads';
 import { MAX_WHATSAPP_AUTOPOST_IMAGE_BYTES, readStoredImage, saveStoredImage } from '@/lib/whatsapp-autopost-media';
-import { addPoolImage, isPoolImageSha, poolImageKey, removePoolImage } from '@/lib/telegram-pool/images';
+import { addPoolImage, isPoolImageSha, poolAudienceOf, poolImageKey, removePoolImage, setPoolImageAudience } from '@/lib/telegram-pool/images';
 
 const MAX_MULTIPART_BYTES = MAX_WHATSAPP_AUTOPOST_IMAGE_BYTES + 512 * 1024;
 const idOf = (value: unknown) => (typeof value === 'string' && value.length > 0 && value.length <= 100 ? value : '');
@@ -44,8 +44,15 @@ export async function POST(request: Request): Promise<Response> {
     const file = form.get('file');
     const poolDirection = typeof form.get('poolDirection') === 'string' ? String(form.get('poolDirection')).trim() : '';
     if (poolDirection) {
+      const audience = poolAudienceOf(form.get('poolAudience'));
+      const sha = typeof form.get('pool') === 'string' ? String(form.get('pool')) : '';
+      // Без файлу — зміна аудиторії наявного зображення.
+      if (isPoolImageSha(sha)) {
+        const images = await setPoolImageAudience(env.DB, user.id, poolDirection, sha, audience, Math.floor(Date.now() / 1000));
+        return Response.json({ ok: true, images }, { headers: { 'Cache-Control': 'no-store' } });
+      }
       if (!(file instanceof File)) return Response.json({ error: 'Оберіть зображення.' }, { status: 400 });
-      const images = await addPoolImage(env.DB, user.id, poolDirection, { fileName: file.name, contentType: file.type || 'application/octet-stream', bytes: new Uint8Array(await file.arrayBuffer()) }, Math.floor(Date.now() / 1000));
+      const images = await addPoolImage(env.DB, user.id, poolDirection, audience, { fileName: file.name, contentType: file.type || 'application/octet-stream', bytes: new Uint8Array(await file.arrayBuffer()) }, Math.floor(Date.now() / 1000));
       return Response.json({ ok: true, images }, { headers: { 'Cache-Control': 'no-store' } });
     }
     if (!id || !(file instanceof File)) return Response.json({ error: 'Оберіть оголошення й фото.' }, { status: 400 });
