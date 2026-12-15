@@ -1431,14 +1431,14 @@ function markWaSubgroupDone(id,record){
   writeStateFile(waSubgroupsFile,state);
 }
 // Посилання на підгрупу йде в Work OS як звичайне запрошення (partial source_result: курсор кроку Telegram той самий).
-function forwardSubgroupInvite(runId,{gid,subject,size,code,link:givenLink,parentSubject,evidence}){
+function forwardSubgroupInvite(runId,{gid,subject,size,code,link:givenLink,parentSubject}){
   if(!lastSourceStep||!liveOpen())return false;
   const link=givenLink||'https://chat.whatsapp.com/'+code;
   const community=String(parentSubject||'WhatsApp');
   sendLive(liveWs,{type:'source_result',process:'discovery_run',runId,partial:true,
     batch:{nextCursor:lastSourceStep.cursor,searched:0,done:false,totalTasks:lastSourceStep.total},scannedGroups:[],
     sources:[{sourceUrl:'https://web.whatsapp.com/#'+encodeURIComponent(gid),sourceTitle:`Спільнота «${community}»`.slice(0,180),
-      query:'Підгрупи спільнот WhatsApp',seedLabel:String(parentSubject||subject).slice(0,180),context:[`${subject} · спільнота «${community}»`,evidence].filter(Boolean).join(' · ').slice(0,700),
+      query:'Підгрупи спільнот WhatsApp',seedLabel:String(parentSubject||subject).slice(0,180),context:`${subject} · спільнота «${community}»`.slice(0,700),
       text:`${subject} (${size} учасників, підгрупа спільноти «${community}»)\n${link}`}]});
   noteDiscoveryProgress(String(runId),(p)=>({sources:p.sources+1,active:true}));
   return true;
@@ -1481,6 +1481,16 @@ async function handleWaSubgroupsTask(task){
   const state=readWaSubgroups();
   state.at=Date.now();
   if(await checkWaSubgroupRequests(task,state)){writeStateFile(waSubgroupsFile,state);return;}
+  // 3.24.140 слав технічне посилання з описами сусідніх груп спільноти в контексті, а там траплялися слова спаму
+  // («Знакомства…») — Work OS відкидала знахідку. Такі підгрупи (runner у них лишився) надсилаються ще раз, один раз.
+  for(const [id,entry] of Object.entries(state.done)){
+    if(entry?.result!=='sent_member_link'||entry.resent||Number(entry.at)>=Date.UTC(2026,11,15,9,30)||!lastSourceStep||!liveOpen())continue;
+    const link=whatsappMemberGroupLink(id);
+    if(link&&forwardSubgroupInvite(task.runId,{gid:id,subject:entry.subject||id,size:entry.size||0,link,parentSubject:entry.parentSubject||''})){
+      state.done[id]={...entry,resent:Date.now()};
+      console.log(`WhatsApp subgroup «${entry.subject||id}» (${entry.size||0} members): member link sent again.`);
+    }
+  }
   // Описи груп власника з посиланнями (72 із 400 станом на 15.12): раз на добу — у Work OS; змінений опис — ще раз.
   if(Date.now()-(Number(state.ownDescAt)||0)>WA_SUBGROUPS_RELIST_MS&&lastSourceStep&&liveOpen()){
     const read=await readOwnGroupDescriptionsViaCdp({cdpBaseUrl:whatsappCdp});
@@ -1578,7 +1588,7 @@ async function finishJoinedSubgroup(task,item,title,value){
   // Власник 15.12: запрошення немає (звичайному учаснику WhatsApp його не дає) — група однаково йде в Work OS за номером, runner лишається в ній.
   const memberLink=fits&&!value.code?whatsappMemberGroupLink(value.gid||item.id):null;
   if(memberLink&&forwardSubgroupInvite(task.runId,{gid:value.gid||item.id,subject:value.subject||title,size:value.size,link:memberLink,
-    parentSubject:item.parentSubject,evidence:item.parentEvidence}))return 'sent_member_link';
+    parentSubject:item.parentSubject}))return 'sent_member_link';
   let result=!fits?(value.canWrite?'too_small':'cannot_write'):'no_invite_link';
   const left=await leaveWhatsappGroupViaRuntime(value.gid||item.id,{cdpBaseUrl:whatsappCdp}).catch(()=>({kind:'blocked'}));
   if(left.kind!=='result')result+='+leave_failed';
