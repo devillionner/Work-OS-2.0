@@ -178,7 +178,7 @@ if ($Command -eq 'foreground') {
 }
 $all = @(Get-Process -Name Viber -ErrorAction SilentlyContinue)
 if ($Command -eq 'launch') {
-    if ($all.Count) { Reply @{ ok = $true; already = $true } }
+    if ($all.Count -and $Button -ne 'force') { Reply @{ ok = $true; already = $true } }
     $exe = FromB64 $TextBase64
     if (-not $exe -or -not (Test-Path -LiteralPath $exe) -or [IO.Path]::GetFileName($exe) -ne 'Viber.exe') { Reply @{ ok = $false; reason = 'viber_desktop_not_running'; detail = 'Viber.exe не знайдено' } }
     $launchedPid = [VU]::StartMinimized($exe)
