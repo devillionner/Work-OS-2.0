@@ -184,6 +184,14 @@ export function JoinBlocksList({ scope, chats, complete, renderRow, clock }: Pro
   );
 }
 
+/** «чат», «чати», «чатів» за числом. */
+function chatsWord(n: number): string {
+  const tail = n % 100;
+  if (tail >= 11 && tail <= 14) return 'чатів';
+  const last = n % 10;
+  return last === 1 ? 'чат' : last >= 2 && last <= 4 ? 'чати' : 'чатів';
+}
+
 function BlockCard({ id, number, added, size, chats, current, filling, open, onToggle, onCopy, renderRow }: {
   id: string; number: number; added: string; size: number; chats: Chat[]; current: boolean; filling: boolean; open: boolean;
   onToggle: () => void; onCopy: (named: boolean) => void; renderRow: Props['renderRow'];
@@ -194,6 +202,17 @@ function BlockCard({ id, number, added, size, chats, current, filling, open, onT
   const done = Math.max(0, size - chats.length);
   const full = current ? chats.slice(0, FULL_ROWS) : [];
   const compact = chats.slice(full.length);
+  const restId = useId();
+  // Решта блоку (рядки після карток) за замовчуванням згорнута; стан на блок, лише в пам'яті сесії вкладки.
+  const restKey = `join-rest:${id}`;
+  const [restOpen, setRestOpen] = useState(() => {
+    try { return sessionStorage.getItem(restKey) === '1'; } catch { return false; }
+  });
+  const toggleRest = () => {
+    const next = !restOpen;
+    setRestOpen(next);
+    try { sessionStorage.setItem(restKey, next ? '1' : '0'); } catch { /* сховище недоступне: стан лише в компоненті */ }
+  };
 
   // Розгортання: короткий fade зі зсувом (transform/opacity), без руху для prefers-reduced-motion.
   useGSAP(() => {
@@ -240,9 +259,17 @@ function BlockCard({ id, number, added, size, chats, current, filling, open, onT
             </ul>
           ) : null}
           {compact.length ? (
-            <ul className="m-0 flex list-none flex-col divide-y divide-line rounded-inner border border-line bg-sunken px-3 py-0.5">
-              <DuplicateRows items={compact.map((chat) => ({ value: chat, id: chat.id, dup: chat.dup }))} renderItem={(chat, note) => renderRow(chat, { compact: full.length + compact.indexOf(chat) + 1, note })} />
-            </ul>
+            <>
+              <button type="button" aria-expanded={restOpen} aria-controls={restId} onClick={toggleRest} className="flex min-h-11 items-center justify-center gap-2 rounded-full px-4 text-sm text-ink-2 outline-none transition-colors hover:bg-ink/5 hover:text-ink focus-visible:ring-2 focus-visible:ring-line-strong">
+                {restOpen ? <>Сховати <span className="font-mono tabular-nums">{compact.length}</span> {chatsWord(compact.length)}</> : <>Ще <span className="font-mono tabular-nums">{compact.length}</span> {chatsWord(compact.length)} у блоці</>}
+                <ChevronDown aria-hidden="true" strokeWidth={1.5} className={restOpen ? 'size-4 shrink-0 rotate-180 transition-transform' : 'size-4 shrink-0 transition-transform'} />
+              </button>
+              {restOpen ? (
+                <ul id={restId} className="m-0 flex list-none flex-col divide-y divide-line rounded-inner border border-line bg-sunken px-3 py-0.5">
+                  <DuplicateRows items={compact.map((chat) => ({ value: chat, id: chat.id, dup: chat.dup }))} renderItem={(chat, note) => renderRow(chat, { compact: full.length + compact.indexOf(chat) + 1, note })} />
+                </ul>
+              ) : null}
+            </>
           ) : null}
         </div>
       ) : null}
