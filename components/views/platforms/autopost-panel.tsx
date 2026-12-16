@@ -24,6 +24,7 @@ import type { PoolPreview, PoolSummary } from '@/components/views/platforms/pool
 import { PoolTextLine } from '@/components/views/platforms/pool-text-line';
 import { LibraryAdsPicker, type LibraryAdsPlan, type LibraryAdView } from '@/components/views/platforms/library-ads';
 import { kyivClock } from '@/components/views/shared/kyiv-time';
+import { RunnerPauseButton, RunnerPauseNotice, useRunnerPause } from '@/components/views/platforms/runner-pause';
 
 /** План запуску з сервера: скільки чатів справді піде в партію й чому решта черги «Для публікації» не йде. */
 export type AutopostPlan = {
@@ -266,6 +267,7 @@ export function AutopostPanel({ platform, title, description, plan, onLoadPlan, 
   onReset: () => void;
 }) {
   const browserNotice = useRunnerNotice('browser_throttling');
+  const { pause: runnerPause } = useRunnerPause();
   const [size, setSize] = useState<'1' | '5' | '20' | 'all'>('all');
   const [removed, setRemoved] = useState<string[]>([]);
   const [editing, setEditing] = useState(false);
@@ -420,6 +422,8 @@ export function AutopostPanel({ platform, title, description, plan, onLoadPlan, 
             <div className="mt-2 flex max-w-[62ch] flex-col gap-2 text-sm text-ink-2">{description}</div>
           </details>
         </div>
+        <div className="flex shrink-0 items-center gap-2">
+        <RunnerPauseButton />
         <Menu>
           <MenuTrigger render={<button type="button" aria-label="Дії черги автопосту" className="inline-flex size-9 shrink-0 items-center justify-center rounded-full border border-line text-ink-2 hover:bg-raised" />}>
             <MoreHorizontal aria-hidden="true" strokeWidth={1.5} className="size-4" />
@@ -428,7 +432,9 @@ export function AutopostPanel({ platform, title, description, plan, onLoadPlan, 
             <MenuItem disabled={busy || running || !hasQueue} onClick={() => setConfirmReset(true)}>Почати сьогоднішню чергу заново</MenuItem>
           </MenuContent>
         </Menu>
+        </div>
       </div>
+      <RunnerPauseNotice className="-mt-3" />
 
       {headSlot}
 
@@ -498,6 +504,7 @@ export function AutopostPanel({ platform, title, description, plan, onLoadPlan, 
                       <Button variant="action" busy={busy} className="w-full sm:w-auto" disabled={runnerBlocked || !ready || chosen === 0} title={ready ? undefined : libraryOn ? 'Обери хоча б одне оголошення' : 'Спершу додай фото'} onClick={() => onStart(chosen, removedNow)}>
                         <Send aria-hidden="true" strokeWidth={1.5} />{busy ? 'Ставимо в чергу…' : `Опублікувати в ${chosen} ${chatWord(chosen)}`}
                       </Button>
+                      {runnerPause ? <span className="text-xs text-warn sm:basis-full sm:text-right">Runner на паузі: чати стануть у чергу й підуть після відновлення.</span> : null}
                     </div>
                   </div>
                 </>

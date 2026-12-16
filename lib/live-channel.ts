@@ -123,6 +123,15 @@ function cleanReadiness(value: unknown): RunnerReadiness | null {
   });
   return { at: Number(raw.at) || Date.now(), items };
 }
+/** Пауза runner (автопост усіх платформ і автопошук): стан живе в DO, приходить у hello і щоразу при зміні. */
+export type RunnerPause = { at: number; by: 'tray' | 'site' };
+let latestRunnerPause: RunnerPause | null = null;
+export function getRunnerPause(): RunnerPause | null { return latestRunnerPause; }
+function cleanRunnerPause(value: unknown): RunnerPause | null {
+  if (!value || typeof value !== 'object') return null;
+  const item = value as Record<string, unknown>;
+  return typeof item.at === 'number' ? { at: item.at, by: item.by === 'tray' ? 'tray' : 'site' } : null;
+}
 export function getRunnerNotice(code: string): string | null { return runnerNotices[code] || null; }
 export function getLatestPace(platform: string): AutopostPace | null { return latestPace[platform] || null; }
 export function getLatestTelegramPace(): AutopostPace | null { return getLatestPace('telegram'); }
@@ -255,6 +264,8 @@ function connect() {
       const clean = cleanAutopostStatus(message);
       if (clean) latestAutopostStatus = { ...latestAutopostStatus, [message.platform]: clean };
     }
+    if (message.type === 'hello' && !message.deferred) latestRunnerPause = cleanRunnerPause(message.runnerPause);
+    if (message.type === 'runner_pause') latestRunnerPause = message.paused === true ? cleanRunnerPause(message) : null;
     if (message.type === 'hello') latestReadiness = cleanReadiness(message.runnerReadiness);
     if (message.type === 'progress' && message.process === 'runner_readiness') latestReadiness = cleanReadiness(message) ?? latestReadiness;
     if (message.type === 'hello') latestTransfer = cleanTransfer(message.runnerTransfer);

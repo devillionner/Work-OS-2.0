@@ -185,6 +185,14 @@ export async function POST(request:Request):Promise<Response>{
   if(body instanceof Response)return body;
   const now=Math.floor(Date.now()/1000);
   try{
+    // «Пауза»/«Відновити роботу» runner: автопост усіх платформ і автопошук. Єдиний стан живе в Durable Object (без D1).
+    if(body.action==='runner-pause'||body.action==='runner-resume'){
+      const stub=env.OWNER_CHANNEL.get(env.OWNER_CHANNEL.idFromName(user.id));
+      const response=await stub.fetch(new Request(`https://owner-channel/runner-pause?userId=${encodeURIComponent(user.id)}&action=${body.action==='runner-pause'?'pause':'resume'}`,{method:'POST'}));
+      if(!response.ok)return json({error:'Не вдалося змінити стан runner. Спробуй ще раз.'},502);
+      const result=await response.json().catch(()=>({})) as {runnerPaused?:{at:number;by:string}|null};
+      return json({runnerPaused:result.runnerPaused??null});
+    }
     if(body.action==='viber-safe-note'){
       return json({job:await createViberSafeNoteJob(env.DB,user.id,{
         requestKey:body.requestKey,advertisementId:body.advertisementId,language:body.language,
