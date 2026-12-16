@@ -71,7 +71,7 @@ import { loadRun, loadSourceFeedback, loadTelegramGroups, saveRun, saveSourceFee
 /** @typedef {'browser'|'runner'|'standby'} ChannelKind */
 /** @typedef {'discovery'} GenericProcessName */
 /** @typedef {{running: boolean, params: unknown, updatedAt: number}} GenericProcessState */
-/** @typedef {{userId: string|null, processes: Record<GenericProcessName, GenericProcessState>, waitingCheckBatch: import('../lib/chats/whatsapp-waiting-check.ts').WaitingCheckBatchState|null, autopostCurrentJobId?: string|null, autopostClaimedAt?: number, autopostLanes?: Record<string, {jobId: string, claimedAt: number, current: {send: boolean, startedAt: number, platform: string}}|undefined>, autopostWatchAt?: number, runnerConnectedAt?: number, autopostPaused?: Record<string, number>, autopostCurrent?: {telegramSend: boolean, startedAt: number, platform?: string}, telegramPace?: {intervalSeconds:number, nextAt:number}, autopostPace?: Record<string, {intervalSeconds:number, nextAt:number}>, autopostStatus?: Record<string, {state:string, reason:string|null, text:string, identity?:string|null, until:number|null}>, viberStatus?: {state:string, reason:string|null, text:string}, autopostTrace?: {at:number, text:string}[], discoveryCurrentTask: import('../lib/chat-discovery/executor.ts').DiscoveryExecutorTask|null, runnerLastSeenAt: number|null, runnerOnline?: boolean, runnerVersion?: string, runnerOs?: string, runnerNotices?: Record<string, string>, autopostBatchOpen?: Record<string, number>, autopostQueueDate?: string, discoveryQueued?: boolean, runnerActive?: boolean, discoveryRunJob?: {kind:'candidate', candidateId:string, runId:string, dispatchedAt?:number}|{kind:'source', runId:string, cursor:number, dispatchedAt?:number}|null, discoveryRunCandidatesBlockedUntil?: number, discoveryRunWakeAt?: number|null, discoverySourceActivity?: string|null}} OwnerChannelState */
+/** @typedef {{userId: string|null, processes: Record<GenericProcessName, GenericProcessState>, waitingCheckBatch: import('../lib/chats/whatsapp-waiting-check.ts').WaitingCheckBatchState|null, autopostCurrentJobId?: string|null, autopostClaimedAt?: number, autopostLanes?: Record<string, {jobId: string, claimedAt: number, current: {send: boolean, startedAt: number, platform: string}}|undefined>, autopostWatchAt?: number, runnerConnectedAt?: number, autopostPaused?: Record<string, number>, runnerPaused?: {at:number, by:string}, autopostCurrent?: {telegramSend: boolean, startedAt: number, platform?: string}, telegramPace?: {intervalSeconds:number, nextAt:number}, autopostPace?: Record<string, {intervalSeconds:number, nextAt:number}>, autopostStatus?: Record<string, {state:string, reason:string|null, text:string, identity?:string|null, until:number|null}>, viberStatus?: {state:string, reason:string|null, text:string}, autopostTrace?: {at:number, text:string}[], discoveryCurrentTask: import('../lib/chat-discovery/executor.ts').DiscoveryExecutorTask|null, runnerLastSeenAt: number|null, runnerOnline?: boolean, runnerVersion?: string, runnerOs?: string, runnerNotices?: Record<string, string>, autopostBatchOpen?: Record<string, number>, autopostQueueDate?: string, discoveryQueued?: boolean, runnerActive?: boolean, discoveryRunJob?: {kind:'candidate', candidateId:string, runId:string, dispatchedAt?:number}|{kind:'source', runId:string, cursor:number, dispatchedAt?:number}|null, discoveryRunCandidatesBlockedUntil?: number, discoveryRunWakeAt?: number|null, discoverySourceActivity?: string|null}} OwnerChannelState */
 
 const STORAGE_KEY = 'state';
 // Останній крок автопосту за платформами (лише для hello нових сторінок) і скільки він лишається актуальним.
@@ -175,6 +175,38 @@ export class OwnerChannel {
     return this.serial(() => this.handleFetch(request));
   }
 
+  /** @param {OwnerChannelState} state */
+  runnerPauseMessage(state) {
+    return { type: 'runner_pause', paused: Boolean(state.runnerPaused), ...(state.runnerPaused ? { at: state.runnerPaused.at, by: state.runnerPaused.by } : {}) };
+  }
+
+  /**
+   * Пауза runner (автопост усіх платформ і автопошук): DO не видає нових задач, поки пауза стоїть. Те, що вже в роботі, доходить до кінця,
+   * черга лишається в черзі. Знімає лише власник (трей чи сайт); живе в ctx.storage, без D1 і без сповіщень на телефон.
+   * @param {OwnerChannelState} state
+   * @param {boolean} paused
+   * @param {string} by
+   */
+  async setRunnerPaused(state, paused, by) {
+    if (paused === Boolean(state.runnerPaused)) { await this.writeState(state); return; }
+    state.runnerPaused = paused ? { at: Date.now(), by } : undefined;
+    this.autopostTrace(state, paused ? `пауза runner (${by})` : `пауза знята (${by}), видача відновлюється`, false);
+    const message = this.runnerPauseMessage(state);
+    this.broadcast('runner', message);
+    this.broadcast('browser', message);
+    if (paused) {
+      state.autopostWatchAt = undefined;
+    } else {
+      // Відновлення: одразу наступні задачі (темп платформи діє як раніше) і автопошук, якщо він ішов до паузи (run.running не чіпали).
+      if (this.autopostActive(state) || state.autopostQueueDate === businessDate(nowSeconds())) await this.dispatchNextAutopostJob(state);
+      const run = await loadRun(this.ctx.storage);
+      if (run.running || state.processes?.discovery?.running) await this.dispatchNextDiscoveryTask(state);
+      if (run.running && run.runId) await this.dispatchRun(state);
+    }
+    await this.scheduleAlarm(state);
+    await this.writeState(state);
+  }
+
   /** Йде партія автопосту: задача в роботі чи відкрита (не покинута) партія. @param {OwnerChannelState} state */
   autopostActive(state) {
     const now = Date.now();
@@ -184,6 +216,12 @@ export class OwnerChannel {
 
   /** Є що виконувати runner: партія чи задачі автопосту в черзі на сьогодні, автопошук, перевірка заявок, запущені процеси. @param {OwnerChannelState} state */
   runnerBusy(state) {
+    // Пауза runner: нових задач немає, «є що виконувати» лише поки щось уже в роботі (черга й відкрита партія чекають відновлення).
+    if (state.runnerPaused) {
+      return AUTOPOST_LANES.some((lane) => state.autopostLanes?.[lane]?.jobId)
+        || Boolean(state.discoveryCurrentTask || state.discoveryRunJob)
+        || isWaitingCheckBatchActive(state.waitingCheckBatch);
+    }
     return this.autopostActive(state)
       || state.autopostQueueDate === businessDate(nowSeconds())
       || Boolean(state.discoveryCurrentTask || state.discoveryRunJob)
@@ -285,6 +323,14 @@ export class OwnerChannel {
       }
       return Response.json({ delivered, runnerConnected: this.openRunnerCount() > 0 });
     }
+    // «Пауза»/«Відновити» runner із сайту (будь-який пристрій): єдиний стан живе тут, у DO.
+    if (url.pathname === '/runner-pause' && request.method === 'POST') {
+      if (!userId) return new Response(null, { status: 401 });
+      const state = await this.readState();
+      if (state.userId !== userId) state.userId = userId;
+      await this.setRunnerPaused(state, url.searchParams.get('action') === 'pause', 'site');
+      return Response.json({ runnerPaused: state.runnerPaused ?? null });
+    }
     if (url.pathname === '/autopost-wake' && request.method === 'POST') {
       if (!userId) return new Response(null, { status: 401 });
       const state = await this.readState();
@@ -381,7 +427,7 @@ export class OwnerChannel {
   async onBrowserConnected(server, userId) {
     const state = await this.readState();
     if (userId && state.userId !== userId) { state.userId = userId; await this.writeState(state); }
-    server.send(JSON.stringify({ type: 'hello', processes: state.processes, runnerConnected: this.openRunnerCount() > 0, ...(state.runnerVersion ? { runnerVersion: state.runnerVersion } : {}), ...(state.runnerOs ? { runnerOs: state.runnerOs } : {}), ...(state.runnerNotices ? { runnerNotices: state.runnerNotices } : {}), ...(state.viberStatus ? { viberStatus: state.viberStatus } : {}), ...(state.autopostStatus ? { autopostStatus: state.autopostStatus } : {}), ...(state.autopostPace ? { autopostPace: state.autopostPace } : {}), ...(state.autopostHealth ? { autopostHealth: state.autopostHealth } : {}), ...(state.autopostPace?.telegram ? { telegramPace: state.autopostPace.telegram } : {}), autopostSteps: await this.freshAutopostSteps(), ...(state.runnerTransfer ? { runnerTransfer: state.runnerTransfer } : {}), ...(state.runnerReadiness ? { runnerReadiness: state.runnerReadiness } : {}) }));
+    server.send(JSON.stringify({ type: 'hello', processes: state.processes, runnerConnected: this.openRunnerCount() > 0, ...(state.runnerVersion ? { runnerVersion: state.runnerVersion } : {}), ...(state.runnerOs ? { runnerOs: state.runnerOs } : {}), ...(state.runnerNotices ? { runnerNotices: state.runnerNotices } : {}), ...(state.viberStatus ? { viberStatus: state.viberStatus } : {}), ...(state.autopostStatus ? { autopostStatus: state.autopostStatus } : {}), ...(state.autopostPace ? { autopostPace: state.autopostPace } : {}), ...(state.autopostHealth ? { autopostHealth: state.autopostHealth } : {}), ...(state.autopostPace?.telegram ? { telegramPace: state.autopostPace.telegram } : {}), autopostSteps: await this.freshAutopostSteps(), ...(state.runnerTransfer ? { runnerTransfer: state.runnerTransfer } : {}), ...(state.runnerReadiness ? { runnerReadiness: state.runnerReadiness } : {}), ...(state.runnerPaused ? { runnerPaused: state.runnerPaused } : {}) }));
   }
 
   /**
@@ -399,6 +445,7 @@ export class OwnerChannel {
     // left such claims stuck and blocked all further dispatch), so release it before dispatching.
     if (this.openRunnerCount(server) === 0) await this.releaseOrphanedTasks(state);
     server.send(JSON.stringify({ type: 'hello', processes: state.processes }));
+    server.send(JSON.stringify(this.runnerPauseMessage(state)));
     // Runner без партії й задач нічого не перевіряє й не шле: скаже, чи є що робити, DO (і далі при кожній зміні).
     server.send(JSON.stringify({ type: 'activity', active: this.runnerBusy(state) }));
     // Версія сайту: runner, встановлений із сайту, сам оновлюється, коли вона інша за його власну (і лише коли простоює).
@@ -531,6 +578,13 @@ export class OwnerChannel {
     let message;
     try { message = JSON.parse(raw); } catch { return; }
     if (message.type === 'ping') { ws.send(PONG); return; }
+    // Пауза з треї: runner передає команду власника (файл-прапорець) у DO. Приймається лише від runner.
+    if (message.type === 'runner_pause_request') {
+      if (!this.tagsOf(ws).includes('runner')) return;
+      const state = await this.readState();
+      await this.setRunnerPaused(state, message.paused === true, 'tray');
+      return;
+    }
     // Власник відкрив картку автопосту: runner один раз перевіряє середовище (інакше в простої він мовчить).
     if (message.type === 'check_status') { this.broadcast('runner', { type: 'check_status' }); return; }
     // Після підключення runner каже, які задачі автопосту в нього справді в роботі: те, що DO видав раніше й чого runner не знає (завдання
@@ -702,6 +756,16 @@ export class OwnerChannel {
    */
   async dispatchNextAutopostJob(state) {
     if (!state.userId) return;
+    if (state.runnerPaused) {
+      // Пауза: нічого не видаємо й D1 не читаємо; лише забуваємо задачу, чия оренда вже спливла (інакше будильник крутився б дарма).
+      for (const lane of AUTOPOST_LANES) {
+        const slot = state.autopostLanes?.[lane];
+        if (slot?.jobId && Date.now() >= slot.claimedAt + AUTOPOST_LEASE_SECONDS * 1000) await this.forgetStaleAutopostJob(state, lane);
+      }
+      state.autopostWatchAt = undefined;
+      await this.scheduleAlarm(state);
+      return;
+    }
     // Платформи, що зараз не видаються: пауза, яку попросив runner (середовище не готове, FloodWait), і ті, чий інтервал між відправками ще
     // не минув (там видаються лише проходи й перевірки). Для них нічого не читаємо з D1, а будильник ставимо на кінець очікування.
     const gates = this.autopostGates(state, Date.now());
@@ -998,7 +1062,7 @@ export class OwnerChannel {
       if (platform === 'telegram' && pace) { pace.nextAt = Math.max(pace.nextAt, capped); this.broadcastPace(state, platform); }
     }
     const gate = this.autopostGates(state, Date.now());
-    state.autopostWatchAt = gate.platforms.length ? gate.until + 1000 : Date.now() + AUTOPOST_WATCH_MS;
+    state.autopostWatchAt = state.runnerPaused ? undefined : gate.platforms.length ? gate.until + 1000 : Date.now() + AUTOPOST_WATCH_MS;
     await this.scheduleAlarm(state);
     await this.writeState(state);
     this.broadcast('browser', { type: 'process_state', process: 'autopost', jobId: message.jobId, status: 'released', ...(releasedPlatform ? { platform: releasedPlatform } : {}) });
@@ -1022,7 +1086,7 @@ export class OwnerChannel {
    * @param {OwnerChannelState} state
    */
   async dispatchNextDiscoveryTask(state) {
-    if (state.discoveryCurrentTask || !state.userId) return;
+    if (state.discoveryCurrentTask || !state.userId || state.runnerPaused) return;
     const { tasks } = await readDiscoveryExecutorQueue(this.env.DB, state.userId, 1, nowSeconds());
     const task = tasks[0];
     if (!task) return;
@@ -1263,7 +1327,7 @@ export class OwnerChannel {
    * @param {OwnerChannelState} state
    */
   async dispatchRun(state) {
-    if (state.discoveryRunJob || this.openRunnerCount() === 0) return;
+    if (state.discoveryRunJob || this.openRunnerCount() === 0 || state.runnerPaused) return;
     const now = Date.now();
     let run = await loadRun(this.ctx.storage);
     if (!run.running || !run.runId) return;

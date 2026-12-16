@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { missingThrottleFlags } from './cdp-background.mjs';
 import { execFile, execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { IS_WINDOWS, statusFile as defaultStatusFile } from './platform/paths.mjs';
@@ -123,6 +123,9 @@ const BROWSER_FLAGS_CHECK_MS=10*60_000;
 // Durable Object не будить). Є що робити, коли Durable Object сказав `activity: true` (партія чи задачі в черзі), або коли задача вже в нас.
 // Перевірку «за запитом» (власник відкрив картку автопосту) запускає `check_status` з force.
 let serverActive=false;
+// Пауза runner (трей чи сайт): стан живе в DO і приходить повідомленням `runner_pause` (і при кожному підключенні). Поки вона стоїть, нові
+// задачі автопосту й автопошуку повертаються в чергу без спроби, а захист від сну знято. Те, що вже в роботі, доходить до кінця.
+let runnerPaused=null;
 // «Зберегти для перенесення» триває: браузер закритий, нові задачі чекають у черзі.
 let transferBusy=false;
 // Поки є що виконувати (activity від Durable Object, задачі в черзі чи в роботі), система не засинає; у простої блокування знімається.
@@ -138,7 +141,7 @@ function runnerBusyNow(){
   return transferBusy||processingTask||processingViberTask||processingTelegramTask||autopostActive.size>0||Boolean(viberActiveTask());
 }
 function runnerIdle(){
-  return !serverActive&&!transferBusy&&!processingTask&&!processingViberTask&&!processingTelegramTask&&incomingTaskQueue.length===0&&viberTaskQueue.length===0&&telegramTaskQueue.length===0&&autopostActive.size===0&&!viberActiveTask();
+  return (runnerPaused!==null||!serverActive)&&!transferBusy&&!processingTask&&!processingViberTask&&!processingTelegramTask&&incomingTaskQueue.length===0&&viberTaskQueue.length===0&&telegramTaskQueue.length===0&&autopostActive.size===0&&!viberActiveTask();
 }
 function checkEnvironment(force=false){
   if(!force&&runnerIdle())return;
@@ -253,6 +256,53 @@ setInterval(()=>{
   try{unlinkSync(request);}catch{/* трей перепише */}
   void checkSiteVersion();
 },3000);
+
+// «Пауза»/«Відновити роботу» в треї кладе файл pause-request («pause» чи «resume») поруч зі станом: runner передає команду в DO по
+// live-сокету (стан паузи єдиний, у DO), а трей бачить результат у runner-status.json. Файл лишається, поки сокет не відкритий.
+setInterval(()=>{
+  const request=join(dirname(statusFile),'pause-request');
+  if(!existsSync(request))return;
+  if(!liveWs||liveWs.readyState!==WebSocket.OPEN)return;
+  let command='';
+  let fresh=false;
+  try{command=String(readFileSync(request,'utf8')).trim();fresh=Date.now()-statSync(request).mtimeMs<10*60_000;}catch{return;}
+  try{unlinkSync(request);}catch{/* трей перепише */}
+  if(!fresh||(command!=='pause'&&command!=='resume'))return;
+  sendLive(liveWs,{type:'runner_pause_request',paused:command==='pause'});
+},2000);
+// Крок автопошуку, що не почався: назад у чергу DO (не чіпає прапорець відповіді кроку, який зараз виконується).
+function sendPausedRunRelease(task){
+  sendLive(liveWs,{type:'release',process:'discovery_run',candidateId:task.candidateId,until:Date.now()+15_000,runtimeBlockedUntil:0});
+}
+// Повертає в чергу задачі, що чекають у черзі runner (до «Надіслати» вони не дійшли): без спроби й без паузи платформи.
+function releaseQueuedForPause(){
+  for(const queue of [incomingTaskQueue,viberTaskQueue,telegramTaskQueue]){
+    for(let index=queue.length-1;index>=0;index-=1){
+      const item=queue[index];
+      if(item.taskProcess==='autopost'){
+        queue.splice(index,1);
+        releaseTask(item.ws,'autopost',item.task,0);
+      }else if(item.taskProcess==='discovery_run_task'){
+        queue.splice(index,1);
+        sendPausedRunRelease(item.task);
+      }
+    }
+  }
+}
+function applyRunnerPause(message){
+  const next=message.paused===true?{at:Number(message.at)||Date.now(),by:message.by==='tray'?'tray':'site'}:null;
+  const changed=(next===null)!==(runnerPaused===null);
+  runnerPaused=next;
+  if(next&&changed){
+    console.log(`Runner на паузі (${next.by==='tray'?'з трея':'із сайту'}): нові задачі не беру, поточну доведу до кінця.`);
+    releaseQueuedForPause();
+  }else if(!next&&changed){
+    console.log('Пауза знята: DO видає задачі далі.');
+  }
+  syncSleepInhibit();
+  lastStatusKey='';
+  setStatus(lastStatus.state,lastStatus.detail);
+}
 
 let transferAbort=null;
 function transferProgress(event){
@@ -408,14 +458,15 @@ function setStatus(state,detail){
   const awake=sleepInhibitor.active;
   const day=dayState.snapshot({active:!runnerIdle()});
   const healthLines=Object.fromEntries(['viber','telegram','whatsapp'].map((platform)=>[platform,health.publicState(platform).line]));
-  const key=`${state}|${detail}|${awake}|${JSON.stringify(day)}|${JSON.stringify(healthLines)}|${JSON.stringify(updateInfo)}|${siteCheckedAt}|${JSON.stringify(discoveryProgress)}`;
+  const paused=runnerPaused?{at:runnerPaused.at,by:runnerPaused.by}:null;
+  const key=`${state}|${detail}|${awake}|${JSON.stringify(paused)}|${JSON.stringify(day)}|${JSON.stringify(healthLines)}|${JSON.stringify(updateInfo)}|${siteCheckedAt}|${JSON.stringify(discoveryProgress)}`;
   if(key===lastStatusKey)return;
   lastStatusKey=key;
   lastStatus.state=state;lastStatus.detail=detail;
   try{
     mkdirSync(dirname(statusFile),{recursive:true});
     // `awake`: runner тримає блокування сну (трей показує «Не даю заснути: іде автопост»).
-    writeFileSync(`${statusFile}.tmp`,JSON.stringify({state,detail,awake,day,health:healthLines,version:RUNNING_VERSION,update:updateInfo,siteCheckedAt,discovery:discoveryProgress,pid:process.pid,updatedAt:Date.now()}));
+    writeFileSync(`${statusFile}.tmp`,JSON.stringify({state,detail,awake,paused,day,health:healthLines,version:RUNNING_VERSION,update:updateInfo,siteCheckedAt,discovery:discoveryProgress,pid:process.pid,updatedAt:Date.now()}));
     renameSync(`${statusFile}.tmp`,statusFile);
   }catch{}
 }
@@ -2675,6 +2726,7 @@ function onLiveMessage(ws,raw){
     setStatus(lastStatus.state,lastStatus.detail);
     return;
   }
+  if(message.type==='runner_pause'){applyRunnerPause(message);return;}
   if(message.type==='activity'){
     const next=message.active===true;
     const changed=next!==serverActive;
@@ -2725,6 +2777,11 @@ function onLiveMessage(ws,raw){
         return;
       }
     }
+    if(message.process==='autopost'&&runnerPaused){
+      console.log(`Задача ${task.jobId||''} повернута в чергу: runner на паузі.`);
+      releaseTask(ws,'autopost',task,0);
+      return;
+    }
     if(message.process==='autopost'&&selfUpdatePending()){
       console.log(`Задача ${task.jobId||''} повернута в чергу: спершу оновлення runner до ${siteVersion||'нової версії'}.`);
       releaseTask(ws,'autopost',task,0,'',Date.now()+60_000);
@@ -2760,6 +2817,8 @@ function onLiveMessage(ws,raw){
         console.log('Discovery autonomous run paused from Work OS.');
         if(discoveryProgress&&discoveryProgress.runId===runControl.runId)noteDiscoveryProgress(runControl.runId,()=>({active:false}));
       }
+    }else if(message.type==='run_task'&&message.task&&runnerPaused){
+      sendPausedRunRelease(message.task);
     }else if(message.type==='run_task'&&message.task){
       enqueueTask(ws,'discovery_run_task',message.task);
     }else if(message.type==='run_source'){

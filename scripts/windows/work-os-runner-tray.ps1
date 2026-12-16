@@ -31,6 +31,7 @@ $HintFile = Join-Path $StateDir 'first-run-hint'
 $FailuresDir = Join-Path $StateDir 'failures'
 $SeenVersionFile = Join-Path $StateDir 'runner-version-seen'
 $CheckUpdateFile = Join-Path $StateDir 'check-update'
+$PauseRequestFile = Join-Path $StateDir 'pause-request'
 $RunnerEnv = Join-Path $ConfigDir 'runner.env'
 $Launcher = Join-Path $Root 'scripts\platform\windows-launch.mjs'
 $Standby = Join-Path $Root 'scripts\platform\runner-standby.mjs'
@@ -324,6 +325,18 @@ $checkUpdateItem = Add-Item 'Перевірити оновлення' {
     $checkUpdateItem.Enabled = $false
     $checkUpdateItem.Text = 'Перевіряю оновлення…'
 }
+# «Пауза: автопост і автопошук» / «Відновити роботу»: команда йде файлом pause-request у runner, той передає її в Work OS (стан єдиний, у DO),
+# а підтвердження трей бачить у runner-status.json (поле paused). Вікон не відкриває й фокус не забирає.
+$script:Paused = $null
+$script:PauseAskedAt = $null
+$pauseItem = Add-Item 'Пауза: автопост і автопошук' {
+    $command = if ($script:Paused) { 'resume' } else { 'pause' }
+    try { [System.IO.File]::WriteAllText($PauseRequestFile, $command) } catch { return }
+    $script:LastPausedAtAsk = [bool]$script:Paused
+    $script:PauseAskedAt = Get-Date
+    $pauseItem.Enabled = $false
+    $pauseItem.Text = 'Передаю команду…'
+}
 $detailItem = Add-Item '' $null $false
 # Хід партії автопошуку: крок, переглянуті групи, кандидати, цільові, вступи (з runner-status.json, поле discovery).
 $discoveryItem = Add-Item '' { Start-Process "$WorkOsUrl/?go=platforms:whatsapp" } $true
@@ -480,8 +493,9 @@ $script:Discovery = $null
 
 function Read-Status {
     $status = Read-Json $StatusFile
-    if (-not $status) { $script:Day = $null; $script:Health = $null; $script:Awake = $false; return @('starting', 'Запускається…') }
+    if (-not $status) { $script:Paused = $null; $script:Day = $null; $script:Health = $null; $script:Awake = $false; return @('starting', 'Запускається…') }
     $script:Awake = [bool]$status.awake
+    $script:Paused = $status.paused
     $script:RunningVersion = if ($status.version) { [string]$status.version } else { '' }
     $script:Update = $status.update
     $script:Discovery = $status.discovery
@@ -511,6 +525,19 @@ function Update-Day {
     $script:DecisionPlatform = $best
     if ($decisions -gt 0) { $decisionItem.Text = "Потребують рішення · $decisions"; $decisionItem.Visible = $true } else { $decisionItem.Visible = $false }
     return @{ Digits = $digits; Summary = $summary }
+}
+
+function Update-Pause {
+    # Пункт меню за станом: поки пауза — «Відновити роботу», інакше «Пауза». Кнопка чекає підтвердження runner не довше 12 с.
+    $running = Test-RunnerRunning
+    if ($script:PauseAskedAt) {
+        $waited = ((Get-Date) - $script:PauseAskedAt).TotalSeconds
+        $flipped = ($script:LastPausedAtAsk -ne [bool]$script:Paused)
+        if ($waited -gt 12 -or ($waited -gt 1 -and $flipped)) { $script:PauseAskedAt = $null }
+    }
+    if ($script:PauseAskedAt) { return }
+    $pauseItem.Enabled = $running
+    $pauseItem.Text = if ($script:Paused) { 'Відновити роботу' } else { 'Пауза: автопост і автопошук' }
 }
 
 function Update-Health {
@@ -620,6 +647,7 @@ function Update-Tray {
             [void](Read-Status)
         }
         $title = if ($Labels.ContainsKey($state)) { $Labels[$state] } else { $state }
+        if ($script:Paused -and (Test-RunnerRunning)) { $title = 'На паузі' }
         $day = Update-Day
         Set-TrayIcon $(if ($Colors.ContainsKey($state)) { $state } else { 'starting' }) $day.Digits
         $tip = "Work OS runner — $title"
@@ -634,6 +662,7 @@ function Update-Tray {
         $detailItem.Text = if ($detail.Length -gt 90) { $detail.Substring(0, 90) } else { $detail }
         $detailItem.Visible = [bool]$detail
         Update-Discovery
+        Update-Pause
         $awakeItem.Visible = ($script:Awake -and (Test-RunnerRunning))
         Update-Health
         Update-BrowserItem $state
